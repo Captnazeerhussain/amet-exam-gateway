@@ -88,7 +88,7 @@ test('initStudentPage auto-identifies mobile device and adjusts aspect mode + to
   assert.equal(mobile.classes.has('is-mobile-device'), true);
   assert.equal(mobile.classes.has('is-mobile-portrait'), true);
   assert.equal(mobile.classes.has('is-mobile-landscape'), false);
-  assert.equal(mobile.cssVars.get('--exam-topbar-height'), '38px');
+  assert.equal(mobile.cssVars.get('--exam-topbar-height'), '52px');
 
   // Rotate to landscape mobile
   mobile.win.innerWidth = 844;
@@ -98,7 +98,7 @@ test('initStudentPage auto-identifies mobile device and adjusts aspect mode + to
   assert.equal(mobile.attrs.get('data-aspect-mode'), 'mobile-landscape');
   assert.equal(mobile.classes.has('is-mobile-landscape'), true);
   assert.equal(mobile.classes.has('is-mobile-portrait'), false);
-  assert.equal(mobile.cssVars.get('--exam-topbar-height'), '34px');
+  assert.equal(mobile.cssVars.get('--exam-topbar-height'), '48px');
 
   // Desktop stays desktop when wide
   const desktop = createLayoutDom({
@@ -122,4 +122,20 @@ test('styles/proctor.css defines mobile aspect-ratio and max-form-real-estate ru
   assert.ok(css.includes('.is-mobile-device'));
   assert.ok(css.includes('.is-mobile-device.is-mobile-landscape'));
   assert.ok(css.includes('env(safe-area-inset-bottom, 0px)'));
+});
+
+test('step actions stay reachable on phones', () => {
+  const css = fs.readFileSync(new URL('../styles/proctor.css', import.meta.url), 'utf8');
+  const actions = css.match(/\n\.step-actions \{([^}]*)\}/)?.[1] || '';
+  assert.match(actions, /position: sticky/);
+  assert.match(actions, /env\(safe-area-inset-bottom, 0px\)/);
+  assert.match(css, /\.field-group select \{[^}]*font-size: 16px/);
+  assert.match(css, /\n\.btn \{[^}]*min-height: 48px/);
+  assert.match(css, /\.is-mobile-device \.exam-topbar \.btn[^{]*\{[^}]*min-height: 48px/);
+});
+
+test('phone exam bar lets the fullscreen button wrap so View Score stays on screen', () => {
+  const css = fs.readFileSync(new URL('../styles/proctor.css', import.meta.url), 'utf8');
+  assert.match(css, /\.is-mobile-device \.exam-topbar #reenter-fullscreen-btn \{[^}]*white-space: normal/);
+  assert.match(css, /\.is-mobile-device \.topbar-left \{[^}]*display: none/);
 });

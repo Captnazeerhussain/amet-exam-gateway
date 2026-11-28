@@ -1216,7 +1216,7 @@ export function initStudentPage(
     }
 
     const topbarHeight =
-      aspectMode === 'mobile-landscape' ? '34px' : aspectMode === 'mobile-portrait' ? '38px' : '48px';
+      aspectMode === 'mobile-landscape' ? '48px' : aspectMode === 'mobile-portrait' ? '52px' : '48px';
 
     appRoot.setAttribute?.('data-device-type', envCheck.deviceType);
     appRoot.setAttribute?.('data-mobile', isMobileLayout ? 'true' : 'false');
