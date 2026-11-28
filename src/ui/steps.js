@@ -23,6 +23,17 @@ export function createStepFlow(doc, { panels, indicatorId }) {
 
   render();
 
+  // A heading is not a form control, so Enter on it would otherwise do nothing.
+  for (const id of panels) {
+    const heading = doc.getElementById(`${id}-heading`);
+    heading?.addEventListener?.('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        heading.closest?.('form')?.requestSubmit?.();
+      }
+    });
+  }
+
   return {
     current: () => step,
     go(next) {

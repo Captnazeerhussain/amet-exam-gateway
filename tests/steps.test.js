@@ -55,3 +55,21 @@ test('missing elements are tolerated', () => {
   assert.doesNotThrow(() => flow.go(3));
   assert.equal(flow.current(), 3);
 });
+
+test('Enter on a step heading presses the main button of its form', () => {
+  let submits = 0;
+  let prevented = 0;
+  const handlers = [];
+  const heading = {
+    focus() {},
+    addEventListener: (type, fn) => type === 'keydown' && handlers.push(fn),
+    closest: (selector) => (selector === 'form' ? { requestSubmit: () => (submits += 1) } : null),
+  };
+  const doc = { getElementById: (id) => (id === 'b-heading' ? heading : null) };
+  createStepFlow(doc, { panels: ['a', 'b'], indicatorId: 'x' });
+  for (const fn of handlers) fn({ key: 'a', preventDefault: () => (prevented += 1) });
+  assert.equal(submits, 0);
+  for (const fn of handlers) fn({ key: 'Enter', preventDefault: () => (prevented += 1) });
+  assert.equal(submits, 1);
+  assert.equal(prevented, 1);
+});
