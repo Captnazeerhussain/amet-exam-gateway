@@ -274,3 +274,94 @@ test('submitted view re-exam button opens invigilator options on step 1', async 
   assert.equal(page.el('teacher-reset-panel').open, true);
   assert.equal(page.el('teacher-reset-panel').hidden, false);
 });
+
+test('a step error is scrolled into view', async () => {
+  const page = await openStudentPage();
+  await page.submit();
+  assert.deepEqual(page.el('details-error').scrolls, [{ block: 'nearest' }]);
+});
+
+test('focus returns to the camera button after the prompt, allowed or denied', async () => {
+  let calls = 0;
+  const page = await openStudentPage({
+    getUserMedia: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('NotAllowedError');
+      return makeStream();
+    },
+  });
+  await toCamera(page);
+  await page.submit();
+  assert.equal(page.el('camera-btn').focused, 1);
+  await page.submit();
+  assert.equal(page.el('camera-btn').focused, 2);
+});
+
+test('focus returns to Begin after a refused fullscreen', async () => {
+  const page = await openStudentPage({ fullscreen: 'refused' });
+  await toRules(page);
+  await begin(page);
+  await tick(200);
+  assert.equal(page.el('start-exam-btn').focused, 1);
+});
+
+test('after an exam, Continue says the invigilator must clear the browser', async () => {
+  const page = await openStudentPage();
+  await toRules(page);
+  await begin(page);
+  await page.click('submitted-reexam-btn');
+  await page.submit();
+  assert.equal(step(page), 1);
+  assert.match(page.el('details-error').textContent, /clear this browser/);
+
+  page.el('teacher-reset-pin').value = KEYS.unlockPin;
+  await page.click('teacher-reset-btn');
+  await toRules(page);
+  await begin(page);
+  assert.equal(page.el('exam-stage').hidden, false);
+});
+
+test('a track ending on step 2 withdraws Continue', async () => {
+  const { page, streams } = await openWithStreams();
+  await toCamera(page);
+  await page.submit();
+  streams[0].video.end();
+  assert.equal(step(page), 2);
+  assert.equal(page.el('camera-btn').textContent, 'Turn on camera and microphone');
+  assert.equal(page.el('camera-error').hidden, false);
+});
+
+test('a wrong resume key shows on step 1', async () => {
+  const examUrl = await makeExamUrl();
+  const first = await openStudentPage({ examUrl });
+  await toRules(first);
+  await begin(first);
+
+  const again = await openStudentPage({ examUrl, store: first.store });
+  await toRules(again);
+  await begin(again);
+  again.el('resume-pin').value = 'TCH-WRONG-1111';
+  await again.submit();
+  await again.submit();
+  await begin(again);
+  assert.equal(step(again), 1);
+  assert.match(again.el('details-error').textContent, /Invalid Invigilator Resume Key/);
+});
+
+test('an already submitted exam shows on step 1', async () => {
+  const examUrl = await makeExamUrl();
+  const first = await openStudentPage({ examUrl });
+  await toRules(first);
+  await begin(first);
+  await first.click('view-score-btn');
+  first.el('view-score-teacher-pin').value = KEYS.unlockPin;
+  await first.click('confirm-view-score-btn');
+  await tick(20);
+  assert.equal(first.el('submitted-view').hidden, false);
+
+  const again = await openStudentPage({ examUrl, store: first.store });
+  await toRules(again);
+  await begin(again);
+  assert.equal(step(again), 1);
+  assert.match(again.el('details-error').textContent, /already been saved and submitted/);
+});

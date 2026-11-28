@@ -2313,6 +2313,16 @@ export function initStudentPage(
       if (box) {
         box.textContent = message;
         box.hidden = !message;
+        if (message) {
+          box.scrollIntoView?.({ block: 'nearest' });
+        }
+      }
+    };
+
+    // A button that disabled itself loses focus; give it back so Enter still works.
+    const refocus = (button, step) => {
+      if (stepFlow.current() === step) {
+        button?.focus?.({ preventScroll: true });
       }
     };
     const clearStepErrors = () => {
@@ -2399,6 +2409,7 @@ export function initStudentPage(
         showStep(2);
       }
       showError(cameraError, message);
+      refocus(cameraBtn, 2);
     };
 
     const turnOnCamera = async () => {
@@ -2452,9 +2463,12 @@ export function initStudentPage(
       if (cameraBtn) {
         cameraBtn.textContent = 'Continue';
       }
+      refocus(cameraBtn, 2);
     };
 
     let isStarting = false;
+    // Set once an exam has started in this tab; only the teacher reset clears it.
+    let needsReset = false;
     const setStartPending = (pending) => {
       isStarting = pending;
       if (startExamBtn) {
@@ -2503,6 +2517,7 @@ export function initStudentPage(
           'Fullscreen did not start. Allow Fullscreen for this site and press the button again (F11 does not count).'
         );
         setStartPending(false);
+        refocus(startExamBtn, 3);
         return;
       }
 
@@ -2558,6 +2573,7 @@ export function initStudentPage(
         }
 
         isExamActive = true;
+        needsReset = true;
         showOnlyView(examStage);
         startRuntimeMonitors(started.sessionId);
       } catch (err) {
@@ -2586,12 +2602,22 @@ export function initStudentPage(
           showError(detailsError, detailMessages[code]);
         } else {
           showError(startError, code);
+          refocus(startExamBtn, 3);
         }
       }
     };
 
     startForm.addEventListener('submit', async (event) => {
       event.preventDefault();
+      if (needsReset && startGate && !startGate.hidden) {
+        clearStepErrors();
+        showStep(1);
+        showError(
+          detailsError,
+          'This browser already ran an exam. Ask your invigilator to clear this browser first.'
+        );
+        return;
+      }
       if (isStarting) {
         return;
       }
@@ -2661,6 +2687,7 @@ export function initStudentPage(
         clearStepErrors();
         releaseCheckStream();
         setStartPending(false);
+        needsReset = false;
 
         isExamActive = false;
         showOnlyView(startGate);

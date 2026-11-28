@@ -19,7 +19,14 @@ function openSetupPage() {
       href: '',
       hidden: /\shidden\b/.test(match[0].replace(/"[^"]*"/g, '""')),
       disabled: false,
-      focus() {},
+      focused: 0,
+      focus() {
+        this.focused += 1;
+      },
+      scrolls: [],
+      scrollIntoView(options) {
+        this.scrolls.push(options);
+      },
       setAttribute: (k, v) => attrs.set(k, v),
       getAttribute: (k) => attrs.get(k) ?? null,
       addEventListener(type, fn) {
@@ -204,4 +211,29 @@ test('Tools tab shows the decoder and sets aria-selected', async () => {
   await page.click('tab-create-btn');
   assert.equal(page.el('create-panel').hidden, false);
   assert.equal(page.el('decoder-panel').hidden, true);
+});
+
+test('a step error is scrolled into view', async () => {
+  const page = openSetupPage();
+  page.fillPaper();
+  await page.submit();
+  await page.submit();
+  assert.deepEqual(page.el('rules-error').scrolls, [{ block: 'nearest' }]);
+});
+
+test('a new link is scrolled into view and focus returns to the main button', async () => {
+  const page = openSetupPage();
+  await page.toLink();
+  const before = page.el('generate-link-btn').focused;
+  await page.submit();
+  assert.deepEqual(page.el('result-panel').scrolls, [{ block: 'start' }]);
+  assert.equal(page.el('generate-link-btn').focused, before + 1);
+});
+
+test('warn-only summary does not promise a lockout', async () => {
+  const page = openSetupPage();
+  await page.toLink();
+  const summary = page.el('setup-summary').textContent;
+  assert.doesNotMatch(summary, /Lockout after/);
+  assert.match(summary, /Strike limit: 4 strikes/);
 });

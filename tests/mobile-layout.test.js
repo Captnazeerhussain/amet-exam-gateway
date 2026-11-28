@@ -139,3 +139,8 @@ test('phone exam bar lets the fullscreen button wrap so View Score stays on scre
   assert.match(css, /\.is-mobile-device \.exam-topbar #reenter-fullscreen-btn \{[^}]*white-space: normal/);
   assert.match(css, /\.is-mobile-device \.topbar-left \{[^}]*display: none/);
 });
+
+test('help and invigilator summaries are 48px touch targets', () => {
+  const css = fs.readFileSync(new URL('../styles/proctor.css', import.meta.url), 'utf8');
+  assert.match(css, /\.setup-guide summary \{\s*min-height: 48px/);
+});

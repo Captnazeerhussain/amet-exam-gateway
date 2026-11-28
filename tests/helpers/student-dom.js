@@ -103,6 +103,10 @@ export async function openStudentPage({
       focus() {
         this.focused += 1;
       },
+      scrolls: [],
+      scrollIntoView(options) {
+        this.scrolls.push(options);
+      },
       setAttribute() {},
       getAttribute: () => null,
       hasAttribute: () => false,

@@ -695,6 +695,9 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
     if (box) {
       box.textContent = message;
       box.hidden = !message;
+      if (message) {
+        box.scrollIntoView?.({ block: 'nearest' });
+      }
     }
   };
 
@@ -741,7 +744,7 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
     summaryEl.textContent = [
       `Paper: ${(titleInput?.value || '').trim()}`,
       students > 0 ? `Class list: ${students} students` : 'Class list: off, any name can start',
-      `Lockout after: ${maxStrikesInput?.value || '3'} strikes`,
+      `${lockModeSelect?.value === 'warn-only' ? 'Strike limit' : 'Lockout after'}: ${maxStrikesInput?.value || '3'} strikes`,
       `Mode: ${lockModeSelect?.value === 'warn-only' ? 'Warn only' : 'Hard lock'}`,
       `Devices: ${devicePolicySelect?.value === 'phones-only' ? 'Phones only' : 'Phones and laptops'}`,
       (webhookInput?.value || '').trim() ? 'Live logging: on' : 'Live logging: off',
@@ -796,6 +799,8 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
       }
       if (resultPanel) {
         resultPanel.hidden = false;
+        // The panel opens under the sticky button on phones.
+        resultPanel.scrollIntoView?.({ block: 'start' });
       }
     } catch (err) {
       showError(errorBanner, err instanceof Error ? err.message : String(err));
@@ -803,6 +808,9 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
       isCreating = false;
       if (generateBtn) {
         generateBtn.disabled = false;
+        if (stepFlow.current() === 3) {
+          generateBtn.focus?.({ preventScroll: true });
+        }
       }
     }
   }
