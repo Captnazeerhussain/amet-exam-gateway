@@ -144,3 +144,18 @@ test('help and invigilator summaries are 48px touch targets', () => {
   const css = fs.readFileSync(new URL('../styles/proctor.css', import.meta.url), 'utf8');
   assert.match(css, /\.setup-guide summary \{\s*min-height: 48px/);
 });
+
+test('help summary text meets WCAG AA contrast on its panel', () => {
+  const css = fs.readFileSync(new URL('../styles/proctor.css', import.meta.url), 'utf8');
+  const hex = (name) => css.match(new RegExp(`--${name}: (#[0-9a-fA-F]{6});`))[1];
+  const luminance = (value) => {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(value.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const colour = css.match(/\.setup-guide summary \{[^}]*?\scolor: var\(--([a-z-]+)\)/)[1];
+  const ratio = (luminance(hex('surface-subtle')) + 0.05) / (luminance(hex(colour)) + 0.05);
+  assert.ok(ratio >= 4.5, `${colour} on surface-subtle is ${ratio.toFixed(2)}:1`);
+});
