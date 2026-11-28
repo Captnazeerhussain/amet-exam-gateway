@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { openStudentPage, KEYS } from './helpers/student-dom.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
@@ -498,7 +499,10 @@ test('initStudentPage renders 3 stealth layers, preserves #exam-iframe.src acros
     visibilityState: 'visible',
     hasFocus: () => true,
     documentElement: {
-      requestFullscreen: () => Promise.reject(new Error('Fullscreen blocked')),
+      requestFullscreen: () => {
+        mockDoc.fullscreenElement = mockDoc.documentElement;
+        return Promise.resolve();
+      },
     },
     body: {},
     getElementById: (id) => elements.get(id) || null,
@@ -1175,6 +1179,7 @@ test('initStudentPage guards #start-form against rapid double-submit and re-enab
     documentElement: {
       requestFullscreen: () => {
         fullscreenCallCount += 1;
+        mockDoc.fullscreenElement = mockDoc.documentElement;
         return Promise.resolve();
       },
     },
@@ -1222,6 +1227,7 @@ test('initStudentPage guards #start-form against rapid double-submit and re-enab
   // 1. Rapidly dispatch two submit events before getUserMedia settles -> only 1 getUserMedia call, button disabled
   const firstAttemptA = startForm.dispatch('submit', { preventDefault() {} });
   const firstAttemptB = startForm.dispatch('submit', { preventDefault() {} });
+  await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(getUserMediaCalls, 1);
   assert.equal(startBtn.disabled, true);
 
@@ -1234,6 +1240,7 @@ test('initStudentPage guards #start-form against rapid double-submit and re-enab
   // 2. Retry with valid media and rapid double-submit -> still only 1 additional getUserMedia call & 1 runtime interval
   const secondAttemptA = startForm.dispatch('submit', { preventDefault() {} });
   const secondAttemptB = startForm.dispatch('submit', { preventDefault() {} });
+  await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(getUserMediaCalls, 2);
   assert.equal(startBtn.disabled, true);
 
@@ -2004,155 +2011,8 @@ test('index.html and setup.html display AMET University 261NS1A14PD institutiona
     );
   }
   assert.match(indexHtml, /confirm-environment-checkbox/);
-  assert.match(indexHtml, /google-signin-gate-btn/);
-  assert.match(indexHtml, /enter-fullscreen-gate-btn/);
   assert.match(indexHtml, /fullscreen-warning-overlay/);
   assert.match(setupHtml, /max="20"/);
-});
-
-test('initStudentPage gates Verify Hardware & Begin Examination until Enter Fullscreen & Close Other Tabs is clicked and fullscreen is active', async () => {
-  const { examUrl } = await buildStudentExamUrl('https://proctor.example/setup.html', {
-    title: '261NS1A14PD — Pre-Start Fullscreen Gate',
-    formUrl: 'https://docs.google.com/forms/d/e/1FAIpQLScFsGate/viewform',
-    webhookUrl: '',
-    examPin: 'EXM-GATE-2026',
-    unlockPin: 'TCH-GATE-99',
-    maxStrikes: 2,
-    lockMode: 'hard-lock',
-    devicePolicy: 'all-devices',
-  });
-
-  const ids = [
-    'proctor-app',
-    'missing-exam-view',
-    'blocked-view',
-    'blocked-reasons',
-    'start-gate',
-    'policy-summary',
-    'start-error',
-    'start-form',
-    'enter-fullscreen-gate-btn',
-    'fullscreen-gate-status',
-    'start-exam-btn',
-    'student-name',
-    'roll-id',
-    'exam-pin',
-    'confirm-environment-checkbox',
-    'exam-stage',
-    'exam-iframe',
-    'stealth-watermark-layer',
-    'ai-canary-layer',
-    'moire-shield-layer',
-    'proctor-hud',
-    'hud-video',
-    'camera-status-dot',
-    'camera-status-text',
-    'mic-meter-fill',
-    'strike-pill',
-    'reenter-fullscreen-btn',
-    'malpractice-toast',
-    'lockout-overlay',
-    'lockout-message',
-    'unlock-error',
-    'unlock-form',
-    'unlock-pin-input',
-  ];
-
-  const elements = new Map();
-  const makeEl = (id) => ({
-    id,
-    hidden: false,
-    disabled: id === 'start-exam-btn',
-    checked: id === 'confirm-environment-checkbox',
-    textContent: '',
-    value: '',
-    src: '',
-    style: {},
-    children: [],
-    classList: { add() {}, remove() {} },
-    listeners: {},
-    addEventListener(type, fn) {
-      if (!this.listeners[type]) this.listeners[type] = [];
-      this.listeners[type].push(fn);
-    },
-    async dispatch(type, ev = {}) {
-      for (const fn of this.listeners[type] || []) {
-        await fn(ev);
-      }
-    },
-    appendChild(child) {
-      this.children.push(child);
-    },
-  });
-  for (const id of ids) elements.set(id, makeEl(id));
-
-  let isFs = false;
-  let getUserMediaCalls = 0;
-  const docListeners = {};
-  const mockDoc = {
-    location: { href: examUrl },
-    visibilityState: 'visible',
-    fullscreenElement: null,
-    documentElement: {
-      requestFullscreen: async () => {
-        isFs = true;
-        mockDoc.fullscreenElement = mockDoc.documentElement;
-        for (const fn of docListeners.fullscreenchange || []) fn();
-      },
-    },
-    body: {},
-    getElementById: (id) => elements.get(id) || null,
-    createElement: (tag) => makeEl(tag),
-    hasFocus: () => true,
-    addEventListener: (type, fn) => {
-      if (!docListeners[type]) docListeners[type] = [];
-      docListeners[type].push(fn);
-    },
-  };
-  const mockWin = {
-    location: { href: examUrl },
-    screen: { width: 1920, height: 1080, isExtended: false },
-    innerWidth: 1920,
-    innerHeight: 1080,
-    navigator: {
-      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36',
-      webdriver: false,
-      mediaDevices: {
-        getUserMedia: async () => {
-          getUserMediaCalls += 1;
-          return {
-            getVideoTracks: () => [{ label: 'HD Webcam', readyState: 'live', muted: false }],
-            getAudioTracks: () => [{ label: 'Mic', readyState: 'live', muted: false }],
-          };
-        },
-      },
-    },
-    addEventListener() {},
-    setInterval: () => 1,
-    clearInterval() {},
-  };
-
-  elements.get('student-name').value = 'Kiran Rao';
-  elements.get('roll-id').value = '261NS1A1455';
-  elements.get('exam-pin').value = 'EXM-GATE-2026';
-
-  initStudentPage(mockDoc, mockWin);
-
-  // 1. Before clicking Enter Fullscreen & Close Other Tabs, #start-exam-btn is disabled and submit does not fire getUserMedia
-  assert.equal(elements.get('start-exam-btn').disabled, true);
-  await elements.get('start-form').dispatch('submit', { preventDefault() {} });
-  assert.equal(getUserMediaCalls, 0);
-  assert.equal(elements.get('start-error').hidden, false);
-
-  // 2. Click Enter Fullscreen & Close Other Tabs -> enters fullscreen and enables #start-exam-btn
-  await elements.get('enter-fullscreen-gate-btn').dispatch('click', { preventDefault() {} });
-  assert.equal(isFs, true);
-  assert.equal(elements.get('start-exam-btn').disabled, false);
-
-  // 3. Now submit fires getUserMedia and launches the exam
-  await elements.get('start-form').dispatch('submit', { preventDefault() {} });
-  assert.equal(getUserMediaCalls, 1);
-  assert.equal(elements.get('exam-stage').hidden, false);
 });
 
 test('FULLSCREEN_EXITED freezes form and counts down 10s before counting a strike (even if hasFocus dips), and clears without strike if restored', async () => {
@@ -2273,168 +2133,6 @@ test('server-side claim check rejects KEY_ALREADY_USED across fresh Incognito st
   );
 });
 
-test('initStudentPage locks Step 1 and Step 2 until Step 0 Google Sign-In popup completes', async () => {
-  const { examUrl } = await buildStudentExamUrl('https://proctor.example/setup.html', {
-    title: '261NS1A14PD — Google Sign-In Gate',
-    formUrl: 'https://docs.google.com/forms/d/e/1FAIpQLScGoogleGate/viewform',
-    webhookUrl: '',
-    examPin: 'EXM-GOOG-2026',
-    unlockPin: 'TCH-GOOG-99',
-    maxStrikes: 2,
-    lockMode: 'hard-lock',
-    devicePolicy: 'all-devices',
-  });
-
-  const ids = [
-    'proctor-app',
-    'missing-exam-view',
-    'blocked-view',
-    'blocked-reasons',
-    'start-gate',
-    'policy-summary',
-    'start-error',
-    'start-form',
-    'google-signin-gate-btn',
-    'google-signin-status',
-    'enter-fullscreen-gate-btn',
-    'fullscreen-gate-status',
-    'start-exam-btn',
-    'student-name',
-    'roll-id',
-    'exam-pin',
-    'confirm-environment-checkbox',
-    'exam-stage',
-    'exam-iframe',
-    'stealth-watermark-layer',
-    'ai-canary-layer',
-    'moire-shield-layer',
-    'proctor-hud',
-    'hud-video',
-    'camera-status-dot',
-    'camera-status-text',
-    'mic-meter-fill',
-    'strike-pill',
-    'exam-title-display',
-    'active-candidate-badge',
-    'malpractice-toast',
-    'malpractice-toast-message',
-    'lockout-overlay',
-    'lockout-reason-text',
-    'unlock-form',
-    'unlock-pin',
-    'unlock-error',
-  ];
-  const makeEl = (id) => ({
-    id,
-    hidden: false,
-    disabled: id === 'start-exam-btn' || id === 'enter-fullscreen-gate-btn',
-    checked: id === 'confirm-environment-checkbox',
-    textContent: '',
-    value: '',
-    src: '',
-    style: {},
-    children: [],
-    classList: { add() {}, remove() {} },
-    listeners: {},
-    addEventListener(type, fn) {
-      if (!this.listeners[type]) this.listeners[type] = [];
-      this.listeners[type].push(fn);
-    },
-    async dispatch(type, ev = {}) {
-      for (const fn of this.listeners[type] || []) {
-        await fn(ev);
-      }
-    },
-    appendChild(child) {
-      this.children.push(child);
-    },
-  });
-  const elements = new Map(ids.map((id) => [id, makeEl(id)]));
-  elements.get('student-name').value = 'Riya Patel';
-  elements.get('roll-id').value = '261NS1A1401';
-  elements.get('exam-pin').value = 'EXM-GOOG-2026';
-  elements.get('confirm-environment-checkbox').checked = true;
-
-  let isFs = false;
-  const doc = {
-    location: { href: examUrl },
-    documentElement: {
-      requestFullscreen: async () => {
-        isFs = true;
-        await docListeners.get('fullscreenchange')?.[0]?.();
-      },
-    },
-    body: null,
-    get fullscreenElement() {
-      return isFs ? doc.documentElement : null;
-    },
-    visibilityState: 'visible',
-    hasFocus: () => true,
-    getElementById: (id) => elements.get(id) ?? null,
-    createElement: (tag) => makeEl(tag),
-    addEventListener(type, fn) {
-      if (!docListeners.has(type)) docListeners.set(type, []);
-      docListeners.get(type).push(fn);
-    },
-    removeEventListener() {},
-  };
-  const docListeners = new Map();
-
-  let popupToReturn = null;
-  const win = {
-    location: { href: examUrl },
-    innerWidth: 1920,
-    innerHeight: 1080,
-    screen: { width: 1920, height: 1080, isExtended: false },
-    open: () => popupToReturn,
-    addEventListener() {},
-    removeEventListener() {},
-    navigator: {
-      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36',
-      webdriver: false,
-      mediaDevices: {
-        getUserMedia: async () => ({
-          getVideoTracks: () => [{ label: 'HD Webcam', readyState: 'live', enabled: true, muted: false, stop() {} }],
-          getAudioTracks: () => [{ label: 'Mic', readyState: 'live', enabled: true, muted: false, stop() {} }],
-        }),
-      },
-    },
-  };
-
-  initStudentPage(doc, win);
-
-  // Initially Step 1 and Step 2 are disabled
-  assert.equal(elements.get('enter-fullscreen-gate-btn').disabled, true);
-  assert.equal(elements.get('start-exam-btn').disabled, true);
-
-  // Clicking Step 1 before Step 0 does not unlock Step 2
-  await elements.get('enter-fullscreen-gate-btn').dispatch('click', { preventDefault() {} });
-  assert.equal(elements.get('start-exam-btn').disabled, true);
-  assert.equal(elements.get('start-error').hidden, false);
-
-  // If popup is blocked, Step 1 stays disabled
-  popupToReturn = null;
-  await elements.get('google-signin-gate-btn').dispatch('click', { preventDefault() {} });
-  assert.equal(elements.get('enter-fullscreen-gate-btn').disabled, true);
-  assert.match(elements.get('google-signin-status').textContent, /Popup blocked/i);
-
-  // When popup opens and then closes, Step 1 unlocks
-  const mockPopup = { closed: false };
-  popupToReturn = mockPopup;
-  await elements.get('google-signin-gate-btn').dispatch('click', { preventDefault() {} });
-  assert.equal(elements.get('enter-fullscreen-gate-btn').disabled, true);
-
-  mockPopup.closed = true;
-  await new Promise((resolve) => setTimeout(resolve, 400));
-  assert.equal(elements.get('enter-fullscreen-gate-btn').disabled, false);
-  assert.match(elements.get('google-signin-status').textContent, /completed/i);
-
-  // Now Step 1 enters fullscreen and unlocks Step 2
-  await elements.get('enter-fullscreen-gate-btn').dispatch('click', { preventDefault() {} });
-  assert.equal(isFs, true);
-  assert.equal(elements.get('start-exam-btn').disabled, false);
-});
-
 test('clearBrowserForReExam rejects wrong Teacher Unlock Key and clears local browser locks on valid key', async () => {
   const { token } = await buildStudentExamUrl('https://proctor.example/setup.html', {
     title: 'Re-Exam Test',
@@ -2499,194 +2197,27 @@ test('clearBrowserForReExam rejects wrong Teacher Unlock Key and clears local br
   assert.equal(restarted.state.strikes, 0);
 });
 
-test('Teacher Re-Exam Reset clears browser, resets Step 0 Google Sign-In gate, and opens Google Logout', async () => {
-  const indexHtml = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(indexHtml, /teacher-reset-panel/);
-  assert.match(indexHtml, /teacher-reset-pin/);
-  assert.match(indexHtml, /teacher-reset-btn/);
-  assert.match(indexHtml, /submitted-reexam-btn/);
+test('teacher re-exam reset refuses a wrong key, then clears storage and fields', async () => {
+  const page = await openStudentPage();
+  page.store.set('proctor_used_dummy', 'R-101');
 
-  const { token, examUrl } = await buildStudentExamUrl('https://proctor.example/setup.html', {
-    title: 'Re-Exam UI Flow',
-    formUrl: 'https://docs.google.com/forms/d/e/1FAIpQLScReExamUI/viewform',
-    webhookUrl: '',
-    examPin: 'EXM-RUI-2026',
-    unlockPin: 'TCH-RUI-9999',
-    maxStrikes: 2,
-    lockMode: 'hard-lock',
-    devicePolicy: 'all-devices',
-  });
-  void token;
+  page.el('submitted-view').hidden = false;
+  await page.click('submitted-reexam-btn');
+  assert.equal(page.el('start-gate').hidden, false);
+  assert.equal(page.el('submitted-view').hidden, true);
+  assert.equal(page.el('teacher-reset-panel').open, true);
 
-  const elements = new Map();
-  const makeEl = (id, extra = {}) => {
-    const listeners = new Map();
-    const classes = new Set();
-    const el = {
-      id,
-      hidden: false,
-      disabled: false,
-      value: '',
-      textContent: '',
-      checked: false,
-      open: false,
-      children: [],
-      style: {},
-      classList: {
-        add: (...c) => c.forEach((x) => classes.add(x)),
-        remove: (...c) => c.forEach((x) => classes.delete(x)),
-        contains: (c) => classes.has(c),
-      },
-      addEventListener(type, fn) {
-        if (!listeners.has(type)) listeners.set(type, []);
-        listeners.get(type).push(fn);
-      },
-      async dispatch(type, event = {}) {
-        for (const fn of listeners.get(type) || []) {
-          await fn(event);
-        }
-      },
-      appendChild(node) {
-        this.children.push(node);
-        return node;
-      },
-      focus() {},
-      ...extra,
-    };
-    elements.set(id, el);
-    return el;
-  };
+  page.el('teacher-reset-pin').value = 'TCH-WRONG-1111';
+  await page.click('teacher-reset-btn');
+  assert.equal(page.el('teacher-reset-error').hidden, false);
+  assert.equal(page.store.has('proctor_used_dummy'), true);
 
-  for (const id of [
-    'proctor-app',
-    'missing-exam-view',
-    'blocked-view',
-    'blocked-reasons',
-    'start-gate',
-    'policy-summary',
-    'start-error',
-    'start-form',
-    'google-signin-gate-btn',
-    'google-signin-status',
-    'enter-fullscreen-gate-btn',
-    'fullscreen-gate-status',
-    'start-exam-btn',
-    'student-name',
-    'roll-id',
-    'exam-pin',
-    'confirm-environment-checkbox',
-    'resume-field-group',
-    'resume-pin',
-    'teacher-reset-panel',
-    'teacher-reset-pin',
-    'teacher-reset-btn',
-    'teacher-reset-error',
-    'teacher-reset-success',
-    'submitted-reexam-btn',
-    'exam-stage',
-    'submitted-view',
-  ]) {
-    makeEl(id);
-  }
-  elements.get('enter-fullscreen-gate-btn').disabled = true;
-  elements.get('start-exam-btn').disabled = true;
-
-  let isFs = false;
-  const openedUrls = [];
-  const memStore = new Map();
-  const doc = {
-    location: { href: examUrl },
-    documentElement: {
-      requestFullscreen: async () => {
-        isFs = true;
-      },
-    },
-    get fullscreenElement() {
-      return isFs ? this.documentElement : null;
-    },
-    getElementById: (id) => elements.get(id) || null,
-    createElement: (tag) => makeEl(`__${tag}_${Math.random()}`),
-    addEventListener() {},
-  };
-
-  const win = {
-    location: { href: examUrl },
-    innerWidth: 1280,
-    innerHeight: 800,
-    screen: { width: 1280, height: 800, availWidth: 1280, availHeight: 800 },
-    localStorage: {
-      getItem: (k) => (memStore.has(k) ? memStore.get(k) : null),
-      setItem: (k, v) => memStore.set(k, String(v)),
-      removeItem: (k) => memStore.delete(k),
-      get length() {
-        return memStore.size;
-      },
-      key: (i) => Array.from(memStore.keys())[i] ?? null,
-    },
-    open(url) {
-      openedUrls.push(url);
-      return {};
-    },
-    addEventListener() {},
-    navigator: {
-      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
-      webdriver: false,
-      mediaDevices: {
-        getUserMedia: async () => ({
-          getVideoTracks: () => [{ label: 'HD Webcam', readyState: 'live', enabled: true, muted: false, stop() {} }],
-          getAudioTracks: () => [{ label: 'Mic', readyState: 'live', enabled: true, muted: false, stop() {} }],
-        }),
-      },
-    },
-  };
-
-  const prevLocalStorage = globalThis.localStorage;
-  globalThis.localStorage = win.localStorage;
-  try {
-    initStudentPage(doc, win);
-    assert.equal(
-      elements.get('blocked-view').hidden,
-      true,
-      `Blocked reasons: ${elements.get('blocked-reasons').children.map((c) => c.textContent).join(' | ')}`
-    );
-    assert.equal(elements.get('missing-exam-view').hidden, true);
-
-    // Complete Step 0 & Step 1 and simulate a prior proctor key in localStorage
-    memStore.set('proctor_used_dummy', 'R-101');
-    await elements.get('google-signin-gate-btn').dispatch('click', { preventDefault() {} });
-    assert.equal(elements.get('enter-fullscreen-gate-btn').disabled, false);
-    await elements.get('enter-fullscreen-gate-btn').dispatch('click', { preventDefault() {} });
-    assert.equal(elements.get('start-exam-btn').disabled, false);
-
-    // Clicking submitted-reexam-btn switches to start-gate and opens teacher-reset-panel
-    elements.get('start-gate').hidden = true;
-    elements.get('submitted-view').hidden = false;
-    await elements.get('submitted-reexam-btn').dispatch('click', {});
-    assert.equal(elements.get('start-gate').hidden, false);
-    assert.equal(elements.get('submitted-view').hidden, true);
-    assert.equal(elements.get('teacher-reset-panel').open, true);
-
-    // Wrong Teacher Unlock Key shows error and does not clear
-    elements.get('teacher-reset-pin').value = 'TCH-WRONG-1111';
-    await elements.get('teacher-reset-btn').dispatch('click', {});
-    assert.equal(elements.get('teacher-reset-error').hidden, false);
-    assert.equal(memStore.has('proctor_used_dummy'), true);
-
-    // Valid Teacher Unlock Key clears localStorage proctor keys, resets Step 0/1/2, and opens Google Logout
-    elements.get('teacher-reset-pin').value = 'TCH-RUI-9999';
-    elements.get('student-name').value = 'Old Student';
-    elements.get('roll-id').value = 'R-101';
-    await elements.get('teacher-reset-btn').dispatch('click', {});
-
-    assert.equal(elements.get('teacher-reset-error').hidden, true);
-    assert.equal(elements.get('teacher-reset-success').hidden, false);
-    assert.equal(memStore.has('proctor_used_dummy'), false);
-    assert.equal(elements.get('student-name').value, '');
-    assert.equal(elements.get('roll-id').value, '');
-    assert.equal(elements.get('enter-fullscreen-gate-btn').disabled, true);
-    assert.equal(elements.get('start-exam-btn').disabled, true);
-    assert.ok(openedUrls.some((u) => u.startsWith('https://accounts.google.com/Logout')));
-  } finally {
-    globalThis.localStorage = prevLocalStorage;
-  }
+  page.fill('Old Student', 'R-101');
+  page.el('teacher-reset-pin').value = KEYS.unlockPin;
+  await page.click('teacher-reset-btn');
+  assert.equal(page.el('teacher-reset-error').hidden, true);
+  assert.equal(page.el('teacher-reset-success').hidden, false);
+  assert.equal(page.store.has('proctor_used_dummy'), false);
+  assert.equal(page.el('student-name').value, '');
+  assert.equal(page.el('roll-id').value, '');
 });

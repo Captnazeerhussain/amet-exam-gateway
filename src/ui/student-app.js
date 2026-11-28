@@ -1089,10 +1089,6 @@ export function initStudentPage(
   const policySummary = doc.getElementById('policy-summary');
   const startError = doc.getElementById('start-error');
   const startForm = doc.getElementById('start-form');
-  const googleSignInGateBtn = doc.getElementById('google-signin-gate-btn');
-  const googleSignInStatus = doc.getElementById('google-signin-status');
-  const enterFullscreenGateBtn = doc.getElementById('enter-fullscreen-gate-btn');
-  const fullscreenGateStatus = doc.getElementById('fullscreen-gate-status');
   const startExamBtn = doc.getElementById('start-exam-btn');
   const studentNameInput = doc.getElementById('student-name');
   const rollIdInput = doc.getElementById('roll-id');
@@ -2295,152 +2291,21 @@ export function initStudentPage(
 
   if (startForm) {
     let isStarting = false;
-    let hasConfirmedGoogleSignIn = !googleSignInGateBtn;
-    let hasConfirmedFullscreenGate = !enterFullscreenGateBtn;
-    let googleSignInPollTimer = null;
-
-    const isGateGoogleReady = () => !googleSignInGateBtn || hasConfirmedGoogleSignIn;
-
-    const isGateFullscreenReady = () =>
-      !enterFullscreenGateBtn ||
-      (hasConfirmedFullscreenGate && (!envCheck.supportsFullscreen || isCurrentlyFullscreen()));
-
-    const syncPreStartGate = () => {
-      const googleReady = isGateGoogleReady();
-      if (enterFullscreenGateBtn) {
-        enterFullscreenGateBtn.disabled = !googleReady;
-      }
-      if (googleSignInStatus && googleSignInGateBtn) {
-        googleSignInStatus.classList?.remove('gate-status-pending', 'gate-status-ok');
-        googleSignInStatus.classList?.add(googleReady ? 'gate-status-ok' : 'gate-status-pending');
-      }
-      if (!enterFullscreenGateBtn) {
-        return;
-      }
-      const ready = googleReady && isGateFullscreenReady();
-      if (startExamBtn && !isStarting) {
-        startExamBtn.disabled = !ready;
-      }
-      if (fullscreenGateStatus) {
-        fullscreenGateStatus.classList?.remove('gate-status-pending', 'gate-status-ok');
-        if (!googleReady) {
-          fullscreenGateStatus.classList?.add('gate-status-pending');
-          fullscreenGateStatus.textContent =
-            'Step 0 Required: Sign in to Google Account first to unlock Step 1.';
-        } else if (ready) {
-          fullscreenGateStatus.classList?.add('gate-status-ok');
-          fullscreenGateStatus.textContent =
-            'Fullscreen Active & Other Tabs Confirmed — You may now click Verify Hardware & Begin Examination.';
-        } else {
-          fullscreenGateStatus.classList?.add('gate-status-pending');
-          fullscreenGateStatus.textContent =
-            'Step 1 Required: Enter Fullscreen mode first (close all other tabs/apps).';
-        }
-      }
-    };
-
     const setStartPending = (pending) => {
       isStarting = pending;
       if (startExamBtn) {
-        startExamBtn.disabled = pending || !(isGateGoogleReady() && isGateFullscreenReady());
+        startExamBtn.disabled = pending;
       }
     };
 
-    if (googleSignInGateBtn) {
-      const completeGoogleSignIn = () => {
-        if (googleSignInPollTimer) {
-          clearInterval(googleSignInPollTimer);
-          googleSignInPollTimer = null;
-        }
-        hasConfirmedGoogleSignIn = true;
-        if (googleSignInStatus) {
-          googleSignInStatus.textContent =
-            'Google Sign-In completed — proceed to Step 1 (Enter Fullscreen).';
-        }
-        syncPreStartGate();
-      };
-
-      googleSignInGateBtn.addEventListener('click', () => {
-        if (googleSignInPollTimer) {
-          clearInterval(googleSignInPollTimer);
-          googleSignInPollTimer = null;
-        }
-        try {
-          const popup = win?.open?.(
-            'https://accounts.google.com/ServiceLogin?continue=https://docs.google.com/forms/',
-            'amet_google_signin',
-            'width=520,height=660'
-          );
-          if (!popup) {
-            if (googleSignInStatus) {
-              googleSignInStatus.textContent =
-                'Popup blocked — allow popups for this site and click Step 0 again to sign in.';
-            }
-            syncPreStartGate();
-            return;
-          }
-          if (typeof popup.closed !== 'boolean') {
-            completeGoogleSignIn();
-            return;
-          }
-          if (googleSignInStatus) {
-            googleSignInStatus.textContent =
-              'Google Sign-In opened. Complete sign-in and close that window to unlock Step 1. (Use a normal non-Incognito browser with third-party cookies enabled.)';
-          }
-          googleSignInPollTimer = setInterval(() => {
-            try {
-              if (popup.closed) {
-                completeGoogleSignIn();
-              }
-            } catch {
-              completeGoogleSignIn();
-            }
-          }, 300);
-        } catch {
-          if (googleSignInStatus) {
-            googleSignInStatus.textContent =
-              'Could not open Google Sign-In popup — allow popups for this site and retry Step 0.';
-          }
-        }
-      });
-    }
-
-    if (enterFullscreenGateBtn) {
-      syncPreStartGate();
-      doc.addEventListener?.('fullscreenchange', () => {
-        if (!isExamActive) {
-          syncPreStartGate();
-        }
-      });
-      enterFullscreenGateBtn.addEventListener('click', async () => {
-        if (!isGateGoogleReady()) {
-          if (startError) {
-            startError.textContent = 'Complete Step 0 (Google Sign-In) before entering Fullscreen.';
-            startError.hidden = false;
-          }
-          syncPreStartGate();
-          return;
-        }
-        if (startError) {
-          startError.hidden = true;
-          startError.textContent = '';
-        }
-        if (envCheck.supportsFullscreen) {
-          await requestFullscreenSafe();
-          // fullscreenElement is set during the browser's next frame after the promise settles.
-          if (!isCurrentlyFullscreen()) {
-            await new Promise((resolve) => setTimeout(resolve, 150));
-          }
-        }
-        hasConfirmedFullscreenGate = true;
-        syncPreStartGate();
-        if (envCheck.supportsFullscreen && !isCurrentlyFullscreen() && startError) {
-          startError.textContent =
-            'Fullscreen did not start. Allow Fullscreen for this site and click Step 1 again (F11 browser fullscreen is not detected — use the Step 1 button).';
-          startError.hidden = false;
-        }
-      });
-    }
+    // fullscreenElement is set during the browser's next frame after the promise settles.
+    const enterFullscreen = async () => {
+      await requestFullscreenSafe();
+      if (!isCurrentlyFullscreen()) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      return isCurrentlyFullscreen();
+    };
 
     startForm.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -2450,16 +2315,6 @@ export function initStudentPage(
       if (startError) {
         startError.hidden = true;
         startError.textContent = '';
-      }
-
-      if (enterFullscreenGateBtn && !isGateFullscreenReady()) {
-        if (startError) {
-          startError.textContent =
-            'Click "Step 1: Enter Fullscreen & Confirm Other Tabs Closed" first and stay in Fullscreen mode before beginning.';
-          startError.hidden = false;
-        }
-        syncPreStartGate();
-        return;
       }
 
       const studentName = studentNameInput?.value || '';
@@ -2486,6 +2341,16 @@ export function initStudentPage(
       }
 
       setStartPending(true);
+      // Requested before any await so the click still counts as a user gesture.
+      if (envCheck.supportsFullscreen && !(await enterFullscreen())) {
+        if (startError) {
+          startError.textContent =
+            'Fullscreen did not start. Allow Fullscreen for this site and press the button again (F11 does not count).';
+          startError.hidden = false;
+        }
+        setStartPending(false);
+        return;
+      }
       let stream = null;
       try {
         if (!nav?.mediaDevices?.getUserMedia) {
@@ -2509,7 +2374,6 @@ export function initStudentPage(
 
       // Warm up shared AudioContext inside user gesture so iOS/Android allows audio & beeps.
       ensureAudioContext();
-      requestFullscreenSafe();
 
       if (hudVideo) {
         try {
@@ -2646,38 +2510,13 @@ export function initStudentPage(
           startError.textContent = '';
         }
 
-        if (googleSignInPollTimer) {
-          clearInterval(googleSignInPollTimer);
-          googleSignInPollTimer = null;
-        }
-        hasConfirmedGoogleSignIn = !googleSignInGateBtn;
-        hasConfirmedFullscreenGate = !enterFullscreenGateBtn;
-        if (googleSignInStatus) {
-          googleSignInStatus.textContent =
-            'Step 0 Required: Sign in to Google Account before entering Fullscreen (use a normal non-Incognito browser with third-party cookies enabled).';
-        }
         setStartPending(false);
-        syncPreStartGate();
 
         isExamActive = false;
         showOnlyView(startGate);
 
-        let signoutPopupOpened = false;
-        try {
-          const popup = win?.open?.(
-            'https://accounts.google.com/Logout?continue=https://accounts.google.com/ServiceLogin?continue=https://docs.google.com/forms/',
-            'amet_google_signout',
-            'width=520,height=660'
-          );
-          signoutPopupOpened = Boolean(popup);
-        } catch {
-          signoutPopupOpened = false;
-        }
-
         if (teacherResetSuccess) {
-          teacherResetSuccess.textContent = signoutPopupOpened
-            ? 'Browser cleared for re-exam. Sign out of the previous Google ID in the popup, then complete Step 0.'
-            : 'Browser cleared for re-exam. Sign out of the previous Google ID in your browser, then complete Step 0.';
+          teacherResetSuccess.textContent = 'Browser cleared. A re-exam or the next student can start now.';
           teacherResetSuccess.hidden = false;
         }
       });

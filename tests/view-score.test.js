@@ -247,7 +247,6 @@ async function startViewScoreUi() {
 
   initStudentPage(doc, win);
 
-  await elements.get('enter-fullscreen-gate-btn').listeners.get('click')();
   elements.get('student-name').value = 'Asha Menon';
   elements.get('roll-id').value = 'CS-42';
   elements.get('exam-pin').value = 'EXM-SCR-2026';

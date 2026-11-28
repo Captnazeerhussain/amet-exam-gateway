@@ -369,8 +369,6 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 async function startPage(dom) {
   const { elements } = dom;
-  elements.get('enter-fullscreen-gate-btn').listeners.get('click')();
-  await new Promise((resolve) => setTimeout(resolve, 200));
   elements.get('student-name').value = 'Riya Patel';
   elements.get('roll-id').value = 'R-01';
   elements.get('exam-pin').value = 'EXM-FIX-2026';
@@ -378,13 +376,12 @@ async function startPage(dom) {
   await new Promise((resolve) => setTimeout(resolve, 50));
 }
 
-test('fullscreen gate does not show a "blocked" error when fullscreen starts a frame later', async () => {
+test('Begin does not report fullscreen as blocked when it starts a frame later', async () => {
   const { examUrl } = await makeToken();
   const dom = createDom({ examUrl, getUserMedia: async () => makeStream(), fullscreenDelayMs: 30 });
   initStudentPage(dom.doc, dom.win);
-  await dom.elements.get('enter-fullscreen-gate-btn').listeners.get('click')();
-  assert.equal(dom.elements.get('start-error').hidden, true, dom.elements.get('start-error').textContent);
-  assert.equal(dom.elements.get('start-exam-btn').disabled, false);
+  await startPage(dom);
+  assert.equal(dom.elements.get('exam-stage').hidden, false, dom.elements.get('start-error').textContent);
 });
 
 test('page re-requests the wake lock when it becomes visible again and shows the exam title', async () => {

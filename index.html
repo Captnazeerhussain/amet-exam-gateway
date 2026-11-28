@@ -173,32 +173,17 @@
                 </span>
               </label>
 
-              <div class="gate-step-actions">
-                <button type="button" id="google-signin-gate-btn" class="btn btn-secondary btn-block">
-                  Step 0 (Required): Sign in to Google Account First
-                </button>
-                <div id="google-signin-status" class="gate-status-pill gate-status-pending">
-                  Step 0 Required: Sign in to Google Account before entering Fullscreen (use a normal non-Incognito browser with third-party cookies enabled).
-                </div>
-                <button type="button" id="enter-fullscreen-gate-btn" class="btn btn-secondary btn-block" disabled>
-                  Step 1: Enter Fullscreen &amp; Confirm Other Tabs Closed
-                </button>
-                <div id="fullscreen-gate-status" class="gate-status-pill gate-status-pending">
-                  Step 0 Required: Sign in to Google Account first to unlock Step 1.
-                </div>
-              </div>
-
               <div class="form-actions">
-                <button type="submit" id="start-exam-btn" class="btn btn-primary btn-block" disabled>
-                  Step 2: Verify Hardware &amp; Begin Examination
+                <button type="submit" id="start-exam-btn" class="btn btn-primary btn-block">
+                  Begin exam
                 </button>
               </div>
             </form>
 
             <details id="teacher-reset-panel" class="setup-guide">
-              <summary>Invigilator: Clear Browser &amp; Google ID for Re-Exam</summary>
+              <summary>Invigilator: Clear Browser for Re-Exam</summary>
               <p class="field-hint">
-                Clears this browser&rsquo;s saved exam session, submission lock, and strike history, and opens Google Account sign-out so a re-exam or next candidate can start fresh.
+                Clears this browser&rsquo;s saved exam session, submission lock, and strike history so a re-exam or next candidate can start fresh.
               </p>
               <div id="teacher-reset-error" class="alert-banner alert-error" role="alert" hidden></div>
               <div id="teacher-reset-success" class="gate-status-pill gate-status-ok" hidden></div>
@@ -215,7 +200,7 @@
               </div>
               <div class="form-actions">
                 <button type="button" id="teacher-reset-btn" class="btn btn-secondary btn-block">
-                  Clear Browser &amp; Sign Out Google ID for Re-Exam
+                  Clear Browser for Re-Exam
                 </button>
               </div>
             </details>
@@ -410,7 +395,7 @@
             Open Score in New Tab
           </a>
           <button type="button" id="submitted-reexam-btn" class="btn btn-secondary btn-block">
-            Invigilator: Clear Browser &amp; Google ID for Re-Exam
+            Invigilator: Clear Browser for Re-Exam
           </button>
         </div>
       </section>
