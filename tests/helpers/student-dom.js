@@ -64,6 +64,7 @@ export async function openStudentPage({
   getUserMedia = async () => makeStream(),
   fullscreen = 'ok',
   userAgent = DESKTOP_UA,
+  store = new Map(),
 } = {}) {
   const url = examUrl || (await makeExamUrl());
   const elements = new Map();
@@ -160,8 +161,7 @@ export async function openStudentPage({
     },
   };
 
-  // Each page gets its own browser storage unless a test shares one on purpose.
-  const store = new Map();
+  // Each page gets its own browser storage unless a test passes one in to share.
   globalThis.localStorage = {
     getItem: (k) => (store.has(k) ? store.get(k) : null),
     setItem: (k, v) => store.set(k, String(v)),

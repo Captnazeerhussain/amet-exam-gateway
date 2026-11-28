@@ -1,3 +1,4 @@
+import { beginExam } from './helpers/begin-exam.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -270,7 +271,7 @@ function createDom({ examUrl, getUserMedia, fullscreenDelayMs = 0 }) {
   };
   const ids = [
     'proctor-app', 'missing-exam-view', 'blocked-view', 'blocked-reasons', 'start-gate', 'policy-summary',
-    'start-error', 'start-form', 'enter-fullscreen-gate-btn', 'fullscreen-gate-status', 'start-exam-btn',
+    'start-error', 'details-error', 'start-form', 'start-exam-btn',
     'student-name', 'roll-id', 'exam-pin', 'confirm-environment-checkbox', 'resume-field-group', 'resume-pin',
     'exam-title-display', 'exam-stage', 'exam-iframe', 'hud-video', 'strike-pill', 'lockout-overlay',
     'lockout-message', 'unlock-error', 'unlock-form', 'unlock-submit-btn', 'unlock-pin-input',
@@ -372,7 +373,7 @@ async function startPage(dom) {
   elements.get('student-name').value = 'Riya Patel';
   elements.get('roll-id').value = 'R-01';
   elements.get('exam-pin').value = 'EXM-FIX-2026';
-  await elements.get('start-form').listeners.get('submit')({ preventDefault() {} });
+  await beginExam(elements);
   await new Promise((resolve) => setTimeout(resolve, 50));
 }
 
@@ -433,10 +434,10 @@ test('KEY_ALREADY_USED reveals the Invigilator Resume Key field', async () => {
     initStudentPage(dom.doc, dom.win);
     await startPage(dom);
     assert.equal(dom.elements.get('resume-field-group').hidden, false);
-    assert.match(dom.elements.get('start-error').textContent, /Invigilator Resume Key/);
+    assert.match(dom.elements.get('details-error').textContent, /Invigilator Resume Key/);
 
     dom.elements.get('resume-pin').value = 'TCH-FIX-9999';
-    await dom.elements.get('start-form').listeners.get('submit')({ preventDefault() {} });
+    await beginExam(dom.elements);
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(dom.elements.get('exam-stage').hidden, false);
   } finally {

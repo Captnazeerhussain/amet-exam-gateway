@@ -1,3 +1,4 @@
+import { beginExam } from './helpers/begin-exam.js';
 import test from 'node:test';
 import { openStudentPage, KEYS } from './helpers/student-dom.js';
 import assert from 'node:assert/strict';
@@ -555,7 +556,7 @@ test('initStudentPage renders 3 stealth layers, preserves #exam-iframe.src acros
   initStudentPage(mockDoc, mockWin);
   assert.equal(elements.get('start-gate').hidden, false);
 
-  await elements.get('start-form').dispatch('submit', { preventDefault() {} });
+  await beginExam(elements);
 
   const iframe = elements.get('exam-iframe');
   assert.equal(elements.get('exam-stage').hidden, false);
@@ -898,7 +899,7 @@ test('initStudentPage preserves "Cam Blocked" and mic meter level across showMal
   };
 
   initStudentPage(mockDoc, mockWin);
-  await elements.get('start-form').dispatch('submit', { preventDefault() {} });
+  await beginExam(elements);
 
   const runtimeCheck = scheduledCallbacks.find((c) => c.ms === 350).fn;
   const mediaCheck = scheduledCallbacks.find((c) => c.ms === 2000).fn;
@@ -1141,6 +1142,8 @@ test('initStudentPage guards #start-form against rapid double-submit and re-enab
     'start-error',
     'start-form',
     'start-exam-btn',
+    'camera-btn',
+    'camera-error',
     'student-name',
     'roll-id',
     'exam-pin',
@@ -1224,34 +1227,44 @@ test('initStudentPage guards #start-form against rapid double-submit and re-enab
   const startForm = elements.get('start-form');
   const startBtn = elements.get('start-exam-btn');
 
+  const cameraBtn = elements.get('camera-btn');
+  const submitTwice = () => [
+    startForm.dispatch('submit', { preventDefault() {} }),
+    startForm.dispatch('submit', { preventDefault() {} }),
+  ];
+  await startForm.dispatch('submit', { preventDefault() {} }); // details -> camera step
+
   // 1. Rapidly dispatch two submit events before getUserMedia settles -> only 1 getUserMedia call, button disabled
-  const firstAttemptA = startForm.dispatch('submit', { preventDefault() {} });
-  const firstAttemptB = startForm.dispatch('submit', { preventDefault() {} });
+  const firstAttempt = submitTwice();
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(getUserMediaCalls, 1);
-  assert.equal(startBtn.disabled, true);
+  assert.equal(cameraBtn.disabled, true);
 
   // Reject getUserMedia -> error shown and button re-enabled for retry
   rejectMedia(new Error('NotAllowedError'));
-  await Promise.all([firstAttemptA, firstAttemptB]);
-  assert.equal(startBtn.disabled, false);
-  assert.equal(elements.get('start-error').hidden, false);
+  await Promise.all(firstAttempt);
+  assert.equal(cameraBtn.disabled, false);
+  assert.equal(elements.get('camera-error').hidden, false);
 
-  // 2. Retry with valid media and rapid double-submit -> still only 1 additional getUserMedia call & 1 runtime interval
-  const secondAttemptA = startForm.dispatch('submit', { preventDefault() {} });
-  const secondAttemptB = startForm.dispatch('submit', { preventDefault() {} });
+  // 2. Retry with valid media and rapid double-submit -> still only 1 additional getUserMedia call
+  const secondAttempt = submitTwice();
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(getUserMediaCalls, 2);
-  assert.equal(startBtn.disabled, true);
-
   resolveMedia({
     getVideoTracks: () => [{ label: 'Integrated Camera', readyState: 'live', muted: false, stop() {} }],
     getAudioTracks: () => [{ label: 'Built-in Mic', readyState: 'live', muted: false, stop() {} }],
     getTracks: () => [{ stop() {} }],
   });
-  await Promise.all([secondAttemptA, secondAttemptB]);
+  await Promise.all(secondAttempt);
+  await startForm.dispatch('submit', { preventDefault() {} }); // camera -> rules step
+
+  // 3. Two rapid Begin presses -> button disabled, 1 runtime interval
+  const begins = submitTwice();
+  assert.equal(startBtn.disabled, true);
+  await Promise.all(begins);
 
   assert.equal(elements.get('exam-stage').hidden, false);
+  assert.equal(getUserMediaCalls, 2);
   assert.equal(scheduledCallbacks.filter((c) => c.ms === 350).length, 1);
 
   // Also verify unlockForm triggers requestFullscreen synchronously on submit
@@ -1782,7 +1795,7 @@ test('initStudentPage enforces two-way BroadcastChannel PROCTOR_ACK and child st
   };
 
   initStudentPage(mockDoc, mockWin);
-  await elements.get('start-form').dispatch('submit', { preventDefault() {} });
+  await beginExam(elements);
 
   // 1. Receiving PROCTOR_ACTIVE from another tab triggers DUPLICATE_TAB_DETECTED AND replies with PROCTOR_ACK
   const activeAnnounce = postedMessages.find((m) => m.type === 'PROCTOR_ACTIVE');
@@ -1972,7 +1985,7 @@ test('initStudentPage triggers DUPLICATE_TAB_DETECTED on receiving PROCTOR_ACK a
   pageA.elements.get('roll-id').value = '261NS1A1406';
   pageA.elements.get('exam-pin').value = 'EXM-ACK-2026';
   initStudentPage(pageA.mockDoc, pageA.mockWin);
-  await pageA.elements.get('start-form').dispatch('submit', { preventDefault() {} });
+  await beginExam(pageA.elements);
   for (const fn of pageA.channelListeners) {
     fn({ data: { type: 'PROCTOR_ACK', tabId: 'tab-remote-99' } });
   }
@@ -1986,7 +1999,7 @@ test('initStudentPage triggers DUPLICATE_TAB_DETECTED on receiving PROCTOR_ACK a
   pageB.elements.get('roll-id').value = '261NS1A1407';
   pageB.elements.get('exam-pin').value = 'EXM-ACK-2026';
   initStudentPage(pageB.mockDoc, pageB.mockWin);
-  await pageB.elements.get('start-form').dispatch('submit', { preventDefault() {} });
+  await beginExam(pageB.elements);
   await new Promise((r) => setTimeout(r, 0));
   pageB.elements.get('stealth-watermark-layer').children[3].setAttribute('style', 'opacity: 0');
   pageB.observerCallbacks[0]([]);

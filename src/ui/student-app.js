@@ -19,6 +19,7 @@ import {
   formatAiCanaryText,
   formatMalpracticeAlert,
 } from '../core/watermark.js';
+import { createStepFlow } from './steps.js';
 
 const CONSECUTIVE_MEDIA_VIOLATION_THRESHOLD = 3;
 const RUNTIME_POLL_INTERVAL_MS = 350;
@@ -1090,6 +1091,13 @@ export function initStudentPage(
   const startError = doc.getElementById('start-error');
   const startForm = doc.getElementById('start-form');
   const startExamBtn = doc.getElementById('start-exam-btn');
+  const detailsError = doc.getElementById('details-error');
+  const cameraError = doc.getElementById('camera-error');
+  const cameraBtn = doc.getElementById('camera-btn');
+  const cameraBackBtn = doc.getElementById('camera-back-btn');
+  const rulesBackBtn = doc.getElementById('rules-back-btn');
+  const checkVideo = doc.getElementById('check-video');
+  const checkMicFill = doc.getElementById('check-mic-fill');
   const studentNameInput = doc.getElementById('student-name');
   const rollIdInput = doc.getElementById('roll-id');
   const examPinInput = doc.getElementById('exam-pin');
@@ -2290,11 +2298,170 @@ export function initStudentPage(
   }
 
   if (startForm) {
+    const stepFlow = createStepFlow(doc, {
+      panels: ['step-details', 'step-camera', 'step-rules'],
+      indicatorId: 'checkin-step-indicator',
+    });
+    const showStep = (step) => {
+      stepFlow.go(step);
+      if (teacherResetPanel) {
+        teacherResetPanel.hidden = stepFlow.current() !== 1;
+      }
+    };
+
+    const showError = (box, message) => {
+      if (box) {
+        box.textContent = message;
+        box.hidden = !message;
+      }
+    };
+    const clearStepErrors = () => {
+      for (const box of [detailsError, cameraError, startError]) {
+        showError(box, '');
+      }
+    };
+
+    // The stream opened on step 2, held here until the exam takes it over.
+    let checkStream = null;
+    // Bumped on every release so a stream that arrives afterwards is stopped, not shown.
+    let checkRequest = 0;
+    let isCameraPending = false;
+    let micPreviewTimer = null;
+
+    const setCameraPending = (pending) => {
+      isCameraPending = pending;
+      if (cameraBtn) {
+        cameraBtn.disabled = pending;
+      }
+    };
+
+    const attachPreview = (video, stream) => {
+      if (!video) {
+        return;
+      }
+      try {
+        video.srcObject = stream;
+        if (stream) {
+          video.play?.().catch?.(() => {});
+        }
+      } catch {
+        // Ignore preview attach errors on headless mocks.
+      }
+    };
+
+    const stopMicPreview = () => {
+      if (micPreviewTimer !== null) {
+        if (win?.clearInterval) {
+          win.clearInterval(micPreviewTimer);
+        } else {
+          clearInterval(micPreviewTimer);
+        }
+        micPreviewTimer = null;
+      }
+      if (checkMicFill?.style) {
+        checkMicFill.style.width = '0%';
+      }
+    };
+
+    const startMicPreview = (stream) => {
+      stopMicPreview();
+      attachAudioAnalyser(stream);
+      const timerFn = win?.setInterval ? win.setInterval.bind(win) : setInterval;
+      micPreviewTimer = timerFn(() => {
+        const samples = sampleAudioTimeDomain();
+        if (samples && checkMicFill?.style) {
+          const { rms } = analyzeAudioSamples(samples);
+          checkMicFill.style.width = `${Math.min(100, Math.round(rms * 400))}%`;
+        }
+      }, 120);
+    };
+
+    const releaseCheckStream = () => {
+      checkRequest += 1;
+      setCameraPending(false);
+      stopMicPreview();
+      stopMediaStream(checkStream);
+      checkStream = null;
+      attachPreview(checkVideo, null);
+      if (cameraBtn) {
+        cameraBtn.textContent = 'Turn on camera and microphone';
+      }
+    };
+
+    const mediaMessage = (code) =>
+      code === 'VIRTUAL_CAMERA_BLOCKED'
+        ? 'Virtual camera detected (e.g. OBS / ManyCam / Snap Camera). Switch to your physical webcam and retry.'
+        : 'Your camera or microphone track is inactive or muted. Enable both devices and retry.';
+
+    const failCamera = (message) => {
+      releaseCheckStream();
+      if (stepFlow.current() > 1) {
+        showStep(2);
+      }
+      showError(cameraError, message);
+    };
+
+    const turnOnCamera = async () => {
+      releaseCheckStream();
+      const request = checkRequest;
+      setCameraPending(true);
+      // Warm up shared AudioContext inside user gesture so iOS/Android allows audio & beeps.
+      ensureAudioContext();
+      let stream = null;
+      try {
+        if (!nav?.mediaDevices?.getUserMedia) {
+          throw new Error('CAMERA_UNAVAILABLE');
+        }
+        stream = await nav.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } },
+          audio: true,
+        });
+      } catch {
+        if (request === checkRequest) {
+          failCamera(
+            'Camera and Microphone permission is required. Chrome: click the lock icon in the address bar -> Permissions -> Allow Camera & Mic. iPhone Safari: tap AA -> Website Settings -> Allow Camera & Microphone.'
+          );
+        }
+        return;
+      }
+      if (request !== checkRequest) {
+        stopMediaStream(stream);
+        return;
+      }
+      checkStream = stream;
+      attachPreview(checkVideo, stream);
+      await waitForVideoReady(checkVideo, 600);
+      if (request !== checkRequest) {
+        return;
+      }
+      const media = validateMediaTracks(extractStreamTracks(stream));
+      if (!media.valid) {
+        failCamera(mediaMessage(media.reason));
+        return;
+      }
+      for (const track of stream.getTracks?.() || []) {
+        track.addEventListener?.('ended', () => {
+          // While starting, startExam re-checks the tracks itself.
+          if (checkStream === stream && !isStarting) {
+            failCamera(mediaMessage('CAMERA_INACTIVE'));
+          }
+        });
+      }
+      startMicPreview(stream);
+      setCameraPending(false);
+      if (cameraBtn) {
+        cameraBtn.textContent = 'Continue';
+      }
+    };
+
     let isStarting = false;
     const setStartPending = (pending) => {
       isStarting = pending;
       if (startExamBtn) {
         startExamBtn.disabled = pending;
+      }
+      if (rulesBackBtn) {
+        rulesBackBtn.disabled = pending;
       }
     };
 
@@ -2307,14 +2474,19 @@ export function initStudentPage(
       return isCurrentlyFullscreen();
     };
 
-    startForm.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      if (isStarting) {
+    const detailsMissing = () =>
+      [studentNameInput, rollIdInput, examPinInput].some((input) => !(input?.value || '').trim());
+
+    const beginExamFromRules = async () => {
+      const stream = checkStream;
+      const media = validateMediaTracks(stream ? extractStreamTracks(stream) : null);
+      if (!media.valid) {
+        failCamera(mediaMessage(media.reason));
         return;
       }
-      if (startError) {
-        startError.hidden = true;
-        startError.textContent = '';
+      if (confirmEnvCheckbox && !confirmEnvCheckbox.checked) {
+        showError(startError, 'Tick the box to confirm the rules, then press Begin exam.');
+        return;
       }
 
       const studentName = studentNameInput?.value || '';
@@ -2322,67 +2494,19 @@ export function initStudentPage(
       const examPin = examPinInput?.value || '';
       const resumePin = resumeFieldGroup && !resumeFieldGroup.hidden ? resumePinInput?.value || '' : '';
 
-      if (!studentName.trim() || !rollId.trim() || !examPin.trim()) {
-        if (startError) {
-          startError.textContent =
-            'Please enter your Full Name, Roll/Student ID, and Exam Access Key.';
-          startError.hidden = false;
-        }
-        return;
-      }
-
-      if (confirmEnvCheckbox && !confirmEnvCheckbox.checked) {
-        if (startError) {
-          startError.textContent =
-            'Please confirm that you have closed all other tabs, apps, and windows and are ready for Fullscreen mode.';
-          startError.hidden = false;
-        }
-        return;
-      }
-
       setStartPending(true);
+      ensureAudioContext();
       // Requested before any await so the click still counts as a user gesture.
       if (envCheck.supportsFullscreen && !(await enterFullscreen())) {
-        if (startError) {
-          startError.textContent =
-            'Fullscreen did not start. Allow Fullscreen for this site and press the button again (F11 does not count).';
-          startError.hidden = false;
-        }
-        setStartPending(false);
-        return;
-      }
-      let stream = null;
-      try {
-        if (!nav?.mediaDevices?.getUserMedia) {
-          throw new Error('CAMERA_UNAVAILABLE');
-        }
-        stream = await nav.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } },
-          audio: true,
-        });
-      } catch {
-        if (startError) {
-          startError.textContent =
-            'Camera and Microphone permission is required. Chrome: click the lock icon in the address bar -> Permissions -> Allow Camera & Mic. iPhone Safari: tap AA -> Website Settings -> Allow Camera & Microphone.';
-          startError.hidden = false;
-        }
+        showError(
+          startError,
+          'Fullscreen did not start. Allow Fullscreen for this site and press the button again (F11 does not count).'
+        );
         setStartPending(false);
         return;
       }
 
-      const tracks = extractStreamTracks(stream);
-
-      // Warm up shared AudioContext inside user gesture so iOS/Android allows audio & beeps.
-      ensureAudioContext();
-
-      if (hudVideo) {
-        try {
-          hudVideo.srcObject = stream;
-          hudVideo.play?.().catch?.(() => {});
-        } catch {
-          // Ignore preview attach errors on headless mocks.
-        }
-      }
+      attachPreview(hudVideo, stream);
 
       try {
         await waitForVideoReady(hudVideo, 600);
@@ -2391,7 +2515,7 @@ export function initStudentPage(
           studentName,
           rollId,
           examPin,
-          tracks,
+          tracks: extractStreamTracks(stream),
           snapshotBase64,
           resumePin,
         });
@@ -2399,6 +2523,9 @@ export function initStudentPage(
         if (resumePinInput) {
           resumePinInput.value = '';
         }
+        // The exam owns the stream from here, so releasing the check must not stop it.
+        checkStream = null;
+        releaseCheckStream();
         activeStream = stream;
         attachAudioAnalyser(activeStream);
         activeWatermarkTiles = started.watermarkTiles;
@@ -2434,45 +2561,71 @@ export function initStudentPage(
         showOnlyView(examStage);
         startRuntimeMonitors(started.sessionId);
       } catch (err) {
-        stopMediaStream(stream);
-        if (hudVideo) {
-          try {
-            hudVideo.srcObject = null;
-          } catch {
-            // Ignore preview detach errors.
-          }
-        }
-        const code = err instanceof Error ? err.message : String(err);
-        let msg = code;
-        if (code === 'INVALID_EXAM_PIN') {
-          msg = 'Incorrect Exam Access Key. Verify the key announced by your teacher and retry.';
-        } else if (code === 'FORM_ALREADY_SUBMITTED') {
-          msg =
-            'Your examination form has already been saved and submitted. Access to the form is obsolete and cannot be reopened.';
-        } else if (code === 'KEY_ALREADY_USED') {
-          msg =
-            'This Examination Access Key has already been used for your Roll Number / browser. Re-opening is blocked — ask your invigilator to enter the Teacher Unlock Key in "Invigilator Resume Key" below to continue.';
-          if (resumeFieldGroup) {
-            resumeFieldGroup.hidden = false;
-          }
-        } else if (code === 'NOT_ON_ROSTER') {
-          msg =
-            'Your Name and Roll Number do not match the class list for this exam. Type them exactly as registered with your university (spaces and capital letters do not matter). If they are correct, ask your invigilator.';
-        } else if (code === 'INVALID_RESUME_KEY') {
-          msg = 'Invalid Invigilator Resume Key. Ask your invigilator to re-enter the Teacher Unlock Key.';
-        } else if (code === 'VIRTUAL_CAMERA_BLOCKED') {
-          msg =
-            'Virtual camera detected (e.g. OBS / ManyCam / Snap Camera). Switch to your physical webcam and retry.';
-        } else if (code === 'CAMERA_INACTIVE' || code === 'MIC_INACTIVE') {
-          msg = 'Your camera or microphone track is inactive or muted. Enable both devices and retry.';
-        }
-        if (startError) {
-          startError.textContent = msg;
-          startError.hidden = false;
-        }
+        attachPreview(hudVideo, null);
         setStartPending(false);
+        const code = err instanceof Error ? err.message : String(err);
+        if (code === 'VIRTUAL_CAMERA_BLOCKED' || code === 'CAMERA_INACTIVE' || code === 'MIC_INACTIVE') {
+          failCamera(mediaMessage(code));
+          return;
+        }
+        const detailMessages = {
+          INVALID_EXAM_PIN: 'Incorrect Exam Access Key. Verify the key announced by your teacher and retry.',
+          FORM_ALREADY_SUBMITTED:
+            'Your examination form has already been saved and submitted. Access to the form is obsolete and cannot be reopened.',
+          KEY_ALREADY_USED:
+            'This Examination Access Key has already been used for your Roll Number / browser. Re-opening is blocked — ask your invigilator to enter the Teacher Unlock Key in "Invigilator Resume Key" below to continue.',
+          NOT_ON_ROSTER:
+            'Your Name and Roll Number do not match the class list for this exam. Type them exactly as registered with your university (spaces and capital letters do not matter). If they are correct, ask your invigilator.',
+          INVALID_RESUME_KEY: 'Invalid Invigilator Resume Key. Ask your invigilator to re-enter the Teacher Unlock Key.',
+        };
+        if (code === 'KEY_ALREADY_USED' && resumeFieldGroup) {
+          resumeFieldGroup.hidden = false;
+        }
+        if (Object.hasOwn(detailMessages, code)) {
+          showStep(1);
+          showError(detailsError, detailMessages[code]);
+        } else {
+          showError(startError, code);
+        }
+      }
+    };
+
+    startForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (isStarting) {
+        return;
+      }
+      const step = stepFlow.current();
+      if (step === 2 && isCameraPending) {
+        return;
+      }
+      clearStepErrors();
+
+      if (step === 1) {
+        if (detailsMissing()) {
+          showError(detailsError, 'Enter your full name, roll number and exam key.');
+          return;
+        }
+        showStep(2);
+      } else if (step === 2) {
+        if (!checkStream) {
+          await turnOnCamera();
+          return;
+        }
+        const media = validateMediaTracks(extractStreamTracks(checkStream));
+        if (!media.valid) {
+          failCamera(mediaMessage(media.reason));
+          return;
+        }
+        showStep(3);
+      } else {
+        await beginExamFromRules();
       }
     });
+
+    cameraBackBtn?.addEventListener('click', () => showStep(1));
+    rulesBackBtn?.addEventListener('click', () => showStep(2));
+    submittedReexamBtn?.addEventListener('click', () => showStep(1));
 
     if (teacherResetBtn) {
       teacherResetBtn.addEventListener('click', async () => {
@@ -2505,15 +2658,13 @@ export function initStudentPage(
         if (scoreUrlInput) scoreUrlInput.value = '';
         if (confirmEnvCheckbox) confirmEnvCheckbox.checked = false;
         if (resumeFieldGroup) resumeFieldGroup.hidden = true;
-        if (startError) {
-          startError.hidden = true;
-          startError.textContent = '';
-        }
-
+        clearStepErrors();
+        releaseCheckStream();
         setStartPending(false);
 
         isExamActive = false;
         showOnlyView(startGate);
+        showStep(1);
 
         if (teacherResetSuccess) {
           teacherResetSuccess.textContent = 'Browser cleared. A re-exam or the next student can start now.';
