@@ -23,7 +23,6 @@ async function toRules(page) {
   await toCamera(page);
   await page.submit();
   await page.submit();
-  page.el('google-signin-checkbox').checked = true;
   page.el('confirm-environment-checkbox').checked = true;
 }
 

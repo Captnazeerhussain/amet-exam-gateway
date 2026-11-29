@@ -25,6 +25,17 @@ function loadScript() {
       getLastRow: () => rows.length,
       getRange: (r, c, count, width) => ({
         getValues: () => rows.slice(r - 1, r - 1 + count).map((x) => x.slice(c - 1, c - 1 + width)),
+        setValues: (values) => {
+          values.forEach((rowValues, rowIndex) => {
+            const target = r - 1 + rowIndex;
+            if (!rows[target]) {
+              rows[target] = [];
+            }
+            rowValues.forEach((value, colIndex) => {
+              rows[target][c - 1 + colIndex] = value;
+            });
+          });
+        },
       }),
     };
   };
@@ -70,6 +81,7 @@ function loadScript() {
       get({ action: 'claim', rollId, sessionId, examTitle: 'Trial', ...extra }),
     status: (rollId, sessionId) => get({ action: 'status', rollId, sessionId }),
     submit: (namedValues) => context.onExamFormSubmit({ namedValues }),
+    post: (body) => context.doPost({ postData: { contents: JSON.stringify(body) } }),
   };
 }
 
@@ -151,6 +163,24 @@ test('a roll that has submitted cannot claim again, even with the resume key', (
   const again = script.claim('R-01', 's2', { resume: '1' });
   assert.equal(again.allowed, false);
   assert.equal(again.reason, 'FORM_ALREADY_SUBMITTED');
+});
+
+test('a Google sign-in pause is logged as information and never promoted to a violation', () => {
+  const script = loadScript();
+  const session = { sessionId: 's1', rollId: 'R-01', examTitle: 'Trial', studentName: 'Riya' };
+  script.post({ ...session, eventType: 'START', reason: 'INVIGILATOR_RESUME', strikes: 0 });
+
+  // MailApp/Session/Cache are deliberately absent from this sandbox: an alert attempt would throw.
+  script.post({ ...session, eventType: 'GOOGLE_SIGNIN', strikes: 0, attempts: 1, graceSeconds: 90 });
+
+  const events = script.sheets.get('Proctor_Events').rows;
+  assert.equal(events.at(-1)[6], 'GOOGLE_SIGNIN', 'the detour is recorded for the invigilator');
+  assert.equal(events.at(-1)[7], 0, 'the detour carries no strikes');
+
+  const summary = script.sheets.get('Proctor_Summary').rows.at(-1);
+  assert.equal(summary[7], 0, 'no strike is added');
+  assert.equal(summary[8], 'NO', 'the pause must not lock the candidate out');
+  assert.equal(summary[9], 'INVIGILATOR_RESUME', 'LatestReason still names the real last reason');
 });
 
 test('the local backend answers status the same way', async () => {

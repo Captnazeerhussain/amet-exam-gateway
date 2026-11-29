@@ -9,6 +9,7 @@ const ANDROID_SEMICOLON_WV_RE = /;\s*wv\)/i;
 const ANDROID_GENERIC_WV_RE = /Version\/\d+\.\d+\s+Chrome\//i;
 const IOS_ALT_BROWSER_RE = /CriOS\/|FxiOS\/|EdgiOS\//i;
 const EXTENSION_URL_RE = /^(chrome-extension|moz-extension|safari-web-extension):\/\//i;
+const FIREFOX_RE = /\b(?:Firefox|FxiOS)\/\d+/i;
 
 const ALLOWED_STRUCTURAL_TAGS = new Set([
   'HEAD',
@@ -102,6 +103,44 @@ export function evaluateStartupEnvironment(snapshot) {
     allowed: reasons.length === 0,
     deviceType: platformInfo.deviceType,
     supportsFullscreen: platformInfo.supportsFullscreen,
+    reasons,
+  };
+}
+
+/**
+ * Decide whether a Google sign-in can ever reach a paper that is embedded in this page's iframe.
+ *
+ * Signing in from the check-in step happens in a top-level tab, but the Google Form runs inside a
+ * cross-origin `<iframe>` on docs.google.com, i.e. in a third-party context. A form that requires
+ * sign-in can only see that session when the browser still sends third-party cookies, and Google's
+ * own sign-in page sends `X-Frame-Options: DENY`, so it can never be completed inside the frame.
+ *
+ * @param {{ userAgent: string, maxTouchPoints?: number, platform?: string, cookiesEnabled?: boolean }} snapshot
+ * @returns {{
+ *   supported: boolean,
+ *   deviceType: 'android' | 'ios' | 'desktop',
+ *   reasons: string[]
+ * }}
+ */
+export function evaluateGoogleSignInInFrame(snapshot) {
+  const userAgent = typeof snapshot?.userAgent === 'string' ? snapshot.userAgent : '';
+  const platformInfo = detectPlatform(snapshot);
+  const reasons = [];
+
+  if (snapshot?.cookiesEnabled === false) {
+    reasons.push('BROWSER_COOKIES_DISABLED');
+  }
+
+  // Every iOS / iPadOS browser is WebKit, and WebKit's ITP drops third-party cookies.
+  if (platformInfo.deviceType === 'ios') {
+    reasons.push('IOS_SHARES_NO_SIGNIN_WITH_EMBEDDED_FORM');
+  } else if (FIREFOX_RE.test(userAgent)) {
+    reasons.push('FIREFOX_SHARES_NO_SIGNIN_WITH_EMBEDDED_FORM');
+  }
+
+  return {
+    supported: reasons.length === 0,
+    deviceType: platformInfo.deviceType,
     reasons,
   };
 }

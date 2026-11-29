@@ -64,6 +64,7 @@ export async function openStudentPage({
   getUserMedia = async () => makeStream(),
   fullscreen = 'ok',
   userAgent = DESKTOP_UA,
+  cookiesEnabled = true,
   store = new Map(),
 } = {}) {
   const url = examUrl || (await makeExamUrl());
@@ -155,6 +156,7 @@ export async function openStudentPage({
     navigator: {
       userAgent,
       webdriver: false,
+      cookieEnabled: cookiesEnabled,
       mediaDevices: {
         getUserMedia: async (constraints) => {
           cameraCalls += 1;

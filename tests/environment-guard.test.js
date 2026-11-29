@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   detectPlatform,
   evaluateStartupEnvironment,
+  evaluateGoogleSignInInFrame,
   evaluateRuntimeIntegrity,
   isUnauthorizedDomNode,
 } from '../src/core/environment-guard.js';
@@ -307,4 +308,56 @@ test('isUnauthorizedDomNode allows structural tags and #proctor-app, and flags e
   assert.equal(isUnauthorizedDomNode({ tagName: 'DIV', id: 'claude-overlay' }), true);
   assert.equal(isUnauthorizedDomNode({ tagName: 'DIV' }), true);
   assert.equal(isUnauthorizedDomNode({ tagName: 'IFRAME', src: 'https://evil.example/embed' }), true);
+});
+
+test('evaluateGoogleSignInInFrame clears the ways that can reach an embedded paper', () => {
+  const chrome = evaluateGoogleSignInInFrame({
+    userAgent: DESKTOP_CHROME_UA,
+    cookiesEnabled: true,
+  });
+  assert.equal(chrome.supported, true);
+  assert.deepEqual(chrome.reasons, []);
+  assert.equal(chrome.deviceType, 'desktop');
+
+  // Android Chrome still sends third-party cookies, so an embedded form sees the session.
+  assert.equal(
+    evaluateGoogleSignInInFrame({ userAgent: ANDROID_CHROME_UA, cookiesEnabled: true }).supported,
+    true
+  );
+  // No cookieEnabled signal from the browser must not be read as "cookies are off".
+  assert.equal(evaluateGoogleSignInInFrame({ userAgent: DESKTOP_CHROME_UA }).supported, true);
+});
+
+test('evaluateGoogleSignInInFrame blocks iOS, Firefox and cookies-off browsers', () => {
+  for (const userAgent of [IOS_SAFARI_UA, IOS_CRIOS_UA]) {
+    assert.deepEqual(evaluateGoogleSignInInFrame({ userAgent }).reasons, [
+      'IOS_SHARES_NO_SIGNIN_WITH_EMBEDDED_FORM',
+    ]);
+  }
+  // iPadOS reports a Mac user agent plus touch points.
+  const ipad = { userAgent: IPADOS_DESKTOP_UA, platform: 'MacIntel', maxTouchPoints: 5 };
+  assert.equal(evaluateGoogleSignInInFrame(ipad).deviceType, 'ios');
+  assert.deepEqual(evaluateGoogleSignInInFrame(ipad).reasons, [
+    'IOS_SHARES_NO_SIGNIN_WITH_EMBEDDED_FORM',
+  ]);
+
+  const firefox = evaluateGoogleSignInInFrame({
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0',
+  });
+  assert.equal(firefox.supported, false);
+  assert.deepEqual(firefox.reasons, ['FIREFOX_SHARES_NO_SIGNIN_WITH_EMBEDDED_FORM']);
+
+  // Firefox on iOS is WebKit, so it is reported as the iOS limit first.
+  const iosFirefox = evaluateGoogleSignInInFrame({
+    userAgent:
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15',
+  });
+  assert.deepEqual(iosFirefox.reasons, ['IOS_SHARES_NO_SIGNIN_WITH_EMBEDDED_FORM']);
+
+  const noCookies = evaluateGoogleSignInInFrame({
+    userAgent: DESKTOP_CHROME_UA,
+    cookiesEnabled: false,
+  });
+  assert.equal(noCookies.supported, false);
+  assert.deepEqual(noCookies.reasons, ['BROWSER_COOKIES_DISABLED']);
 });

@@ -52,6 +52,17 @@ function ensureSheet_(ss, name, headers) {
 const STRIKE_ALERT_THROTTLE_SEC_ = 60;
 const LOCKOUT_ALERT_THROTTLE_SEC_ = 600;
 const MAX_ALERT_EMAILS_PER_HOUR_ = 60;
+// Informational rows: logged to the sheets, never e-mailed and never promoted to LatestReason.
+// GOOGLE_SIGNIN marks an exempt Google sign-in pause, so it must not look like a violation.
+const INFORMATIONAL_EVENTS_ = ['HEARTBEAT', 'GOOGLE_SIGNIN'];
+
+/**
+ * @param {string} rawEventType unsanitized event type from the payload
+ * @return {boolean} true when the event is informational rather than a violation
+ */
+function isInformationalEvent_(rawEventType) {
+  return INFORMATIONAL_EVENTS_.indexOf(String(rawEventType || '')) !== -1;
+}
 
 /**
  * Enforce a global hourly e-mail budget so forged webhook traffic cannot exhaust
@@ -507,7 +518,7 @@ function doPost(e) {
         rawEventType === 'HEARTBEAT' ? 1 : 0,
         strikes,
         lockedOut,
-        reason || eventType,
+        reason || (isInformationalEvent_(rawEventType) ? '' : eventType),
         sessionId,
       ]);
     } else {
@@ -528,7 +539,7 @@ function doPost(e) {
       let latestReason = sanitizeSheetText_(String(existing[9] || ''));
       if (reason) {
         latestReason = reason;
-      } else if (eventType && rawEventType !== 'HEARTBEAT') {
+      } else if (eventType && !isInformationalEvent_(rawEventType)) {
         latestReason = eventType;
       }
 

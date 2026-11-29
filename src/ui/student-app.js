@@ -1,6 +1,7 @@
 import { parseEnvelopeMetadata, decryptExamEnvelope, verifyPin } from '../core/crypto-gate.js';
 import {
   evaluateStartupEnvironment,
+  evaluateGoogleSignInInFrame,
   evaluateRuntimeIntegrity,
   isUnauthorizedDomNode,
 } from '../core/environment-guard.js';
@@ -39,6 +40,11 @@ const SUBMISSION_CHECK_TIMEOUT_MS = 10000;
 // Focus loss longer than this while out of fullscreen is a real WINDOW_BLUR strike.
 const BLUR_GRACE_MS = 2000;
 const POST_UNLOCK_MEDIA_GRACE_MS = 5000;
+// A Google sign-in detour happens on accounts.google.com, outside this page and inside a
+// cross-origin frame whose URL cannot be read. So it is opened by the candidate, time-boxed here,
+// logged to the webhook as one GOOGLE_SIGNIN row, and never counted or alerted as malpractice.
+const SIGN_IN_GRACE_MS = 90_000;
+const SIGN_IN_GRACE_MAX_ATTEMPTS = 2;
 const AUDIO_FFT_SIZE = 2048;
 const AUDIO_COLLECT_INTERVAL_MS = 200;
 
@@ -51,6 +57,18 @@ const BLOCKED_REASON_MESSAGES = {
     'This exam enforces a Phones-Only policy. Open the exam link on an Android phone (Chrome) or iPhone (Safari).',
   EXTENDED_DISPLAY_DETECTED:
     'An external or extended monitor was detected. Unplug secondary displays or disable screen mirroring and reload this page.',
+};
+
+// Why a paper that demands a Google sign-in can still not be taken here: the sign-in happens in a
+// top-level tab, while the paper runs in a third-party iframe that Google's sign-in page refuses to
+// load (X-Frame-Options: DENY). These are the browsers that can never bridge that gap.
+const SIGN_IN_BLOCKED_REASON_MESSAGES = {
+  BROWSER_COOKIES_DISABLED:
+    'Cookies are switched off in this browser, so no Google session can be created. Allow cookies for this site, or ask your invigilator for a paper that does not require sign-in.',
+  IOS_SHARES_NO_SIGNIN_WITH_EMBEDDED_FORM:
+    'iPhone and iPad cannot pass a Google sign-in into an embedded form, because every browser on iOS blocks third-party cookies. Ask your invigilator for a paper that does not require sign-in.',
+  FIREFOX_SHARES_NO_SIGNIN_WITH_EMBEDDED_FORM:
+    'Firefox isolates third-party cookies, so an embedded Google Form cannot see your sign-in. Open this link in Chrome or Edge, or ask your invigilator for a paper that does not require sign-in.',
 };
 
 /**
@@ -265,6 +283,66 @@ export function createExamSessionController(deps) {
   let blurStartedAtMs = null;
   let isSubmitted = false;
   let isViewingScore = false;
+  let signInGraceUntilMs = null;
+  let signInGraceAttempts = 0;
+
+  /**
+   * Describe the current Google sign-in pause without changing anything but expired state.
+   * @param {number} [nowMs]
+   * @returns {{ active: boolean, remainingSec: number, attemptsUsed: number, attemptsLeft: number }}
+   */
+  function signInGraceStatus(nowMs = Date.now()) {
+    const currentMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+    if (signInGraceUntilMs !== null && currentMs >= signInGraceUntilMs) {
+      signInGraceUntilMs = null;
+    }
+    const remainingMs = signInGraceUntilMs === null ? 0 : signInGraceUntilMs - currentMs;
+    return {
+      active: remainingMs > 0,
+      remainingSec: remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0,
+      attemptsUsed: signInGraceAttempts,
+      attemptsLeft: Math.max(0, SIGN_IN_GRACE_MAX_ATTEMPTS - signInGraceAttempts),
+    };
+  }
+
+  /**
+   * Open a bounded pause for a Google sign-in detour. Nothing inside the pause is counted as a
+   * strike or sent as a malpractice alert; one informational GOOGLE_SIGNIN event is logged so the
+   * invigilator can see the detour.
+   * @param {number} [nowMs]
+   * @returns {Promise<{ granted: boolean, graceSeconds: number, reason: string | null, active: boolean, remainingSec: number, attemptsUsed: number, attemptsLeft: number }>}
+   */
+  async function beginSignInGrace(nowMs = Date.now()) {
+    ensureStarted();
+    const currentMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+    if (signInGraceAttempts >= SIGN_IN_GRACE_MAX_ATTEMPTS) {
+      return {
+        granted: false,
+        graceSeconds: 0,
+        reason: 'SIGN_IN_GRACE_EXHAUSTED',
+        ...signInGraceStatus(currentMs),
+      };
+    }
+    signInGraceAttempts += 1;
+    signInGraceUntilMs = currentMs + SIGN_IN_GRACE_MS;
+    const graceSeconds = Math.round(SIGN_IN_GRACE_MS / 1000);
+    void safeEnqueue(
+      'GOOGLE_SIGNIN',
+      { attempts: signInGraceAttempts, graceSeconds },
+      new Date(currentMs).toISOString()
+    ).catch(() => {});
+    return { granted: true, graceSeconds, reason: null, ...signInGraceStatus(currentMs) };
+  }
+
+  /**
+   * Close the pause early, when the candidate says they are back.
+   * @param {number} [nowMs]
+   * @returns {{ active: boolean, remainingSec: number, attemptsUsed: number, attemptsLeft: number }}
+   */
+  function endSignInGrace(nowMs = Date.now()) {
+    signInGraceUntilMs = null;
+    return signInGraceStatus(nowMs);
+  }
 
   function ensureStarted() {
     if (!strikeEngine || !telemetryClient) {
@@ -289,6 +367,19 @@ export function createExamSessionController(deps) {
 
   async function recordViolationAndNotify(reason, nowMs = Date.now(), snapshotOrFn = null) {
     ensureStarted();
+    const grace = signInGraceStatus(nowMs);
+    if (grace.active) {
+      // The candidate is away completing a Google sign-in: count nothing, alert nothing.
+      const graceState = strikeEngine.getState();
+      return {
+        counted: false,
+        strikes: graceState.strikes,
+        maxStrikes: graceState.maxStrikes,
+        locked: graceState.locked,
+        reason,
+        alertMessage: null,
+      };
+    }
     const res = strikeEngine.recordViolation(reason, nowMs);
     if (!res.counted) {
       return {
@@ -484,6 +575,8 @@ export function createExamSessionController(deps) {
     blurStartedAtMs = null;
     isSubmitted = false;
     isViewingScore = false;
+    signInGraceUntilMs = null;
+    signInGraceAttempts = 0;
 
     strikeEngine = createStrikeEngine({
       sessionKey: `proctor_strikes_${sessionId}`,
@@ -578,6 +671,25 @@ export function createExamSessionController(deps) {
       };
     }
     const currentMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+    const grace = signInGraceStatus(currentMs);
+    if (grace.active) {
+      // A sign-in detour is not a violation, and must not raise the fullscreen warning either.
+      fullscreenLostAtMs = null;
+      blurStartedAtMs = null;
+      return {
+        ok: true,
+        submitted: isSubmitted,
+        viewingScore: isViewingScore,
+        violation: null,
+        counted: false,
+        freezeForm: false,
+        fullscreenWarning: false,
+        fullscreenRemainingSec: 0,
+        alertMessage: null,
+        signInGraceRemainingSec: grace.remainingSec,
+        ...strikeEngine.getState(),
+      };
+    }
     const integrity = evaluateRuntimeIntegrity({
       deviceType,
       ...runtimeSnapshot,
@@ -1068,6 +1180,8 @@ export function createExamSessionController(deps) {
     blurStartedAtMs = null;
     isSubmitted = false;
     isViewingScore = false;
+    signInGraceUntilMs = null;
+    signInGraceAttempts = 0;
 
     return { cleared: true };
   }
@@ -1090,6 +1204,9 @@ export function createExamSessionController(deps) {
     clearBrowserForReExam,
     getRefreshWatermark,
     formatCurrentAlert,
+    beginSignInGrace,
+    endSignInGrace,
+    getSignInGrace: signInGraceStatus,
   };
 }
 
@@ -1164,6 +1281,9 @@ export function initStudentPage(
   const examPinInput = doc.getElementById('exam-pin');
   const googleSignInLink = doc.getElementById('google-signin-link');
   const googleSignInCheckbox = doc.getElementById('google-signin-checkbox');
+  const signInBlock = doc.getElementById('signin-block');
+  const signInBlockedNotice = doc.getElementById('signin-blocked-notice');
+  const signInCheckRow = doc.getElementById('google-signin-check-row');
   const confirmEnvCheckbox = doc.getElementById('confirm-environment-checkbox');
   const resumeFieldGroup = doc.getElementById('resume-field-group');
   const resumePinInput = doc.getElementById('resume-pin');
@@ -1188,6 +1308,10 @@ export function initStudentPage(
   const strikePill = doc.getElementById('strike-pill');
   const viewScoreBtn = doc.getElementById('view-score-btn');
   const reenterFullscreenBtn = doc.getElementById('reenter-fullscreen-btn');
+  const signInExamBtn = doc.getElementById('google-signin-exam-btn');
+  const signInGraceBanner = doc.getElementById('signin-grace-banner');
+  const signInGraceText = doc.getElementById('signin-grace-text');
+  const signInGraceBackBtn = doc.getElementById('signin-grace-back-btn');
 
   const malpracticeToast = doc.getElementById('malpractice-toast');
   const fullscreenWarningOverlay = doc.getElementById('fullscreen-warning-overlay');
@@ -1309,6 +1433,39 @@ export function initStudentPage(
   }
 
   const meta = controller.getMetadata();
+  // A paper whose Google Form itself demands a sign-in cannot inherit the sign-in done in a
+  // top-level tab: the form runs in a third-party iframe, and Google's sign-in page refuses to
+  // load inside a frame. Only advertise the step when the examiner marked the paper that way,
+  // and refuse to start where the sign-in provably cannot reach the form.
+  const requiresSignIn = meta.requiresSignIn === true;
+  let signInSupport = null;
+  if (requiresSignIn) {
+    signInSupport = evaluateGoogleSignInInFrame({
+      userAgent: nav?.userAgent || '',
+      maxTouchPoints: typeof nav?.maxTouchPoints === 'number' ? nav.maxTouchPoints : 0,
+      platform: nav?.platform || '',
+      cookiesEnabled: nav?.cookieEnabled !== false,
+    });
+    if (signInBlock) {
+      signInBlock.hidden = false;
+    }
+    if (!signInSupport.supported && signInBlockedNotice) {
+      // Offering the link and box here would only invite a sign-in that cannot reach the form.
+      if (googleSignInLink) {
+        googleSignInLink.hidden = true;
+      }
+      if (signInCheckRow) {
+        signInCheckRow.hidden = true;
+      }
+      signInBlockedNotice.hidden = false;
+      signInBlockedNotice.textContent = '';
+      for (const reason of signInSupport.reasons) {
+        const line = doc.createElement('p');
+        line.textContent = SIGN_IN_BLOCKED_REASON_MESSAGES[reason] || reason;
+        signInBlockedNotice.appendChild(line);
+      }
+    }
+  }
   if (policySummary) {
     const modeLabel = meta.lockMode === 'hard-lock' ? 'Hard Lock on Max Strikes' : 'Warn & Log Mode';
     const deviceLabel = meta.devicePolicy === 'phones-only' ? 'Phones Only' : 'All Devices';
@@ -1538,7 +1695,86 @@ export function initStudentPage(
   });
 
   reenterFullscreenBtn?.addEventListener?.('click', () => requestFullscreenSafe());
-  fsWarningReenterBtn?.addEventListener?.('click', () => requestFullscreenSafe());
+
+  // A Google sign-in that starts inside the embedded form cannot be detected (the frame is
+  // cross-origin), so the candidate opens the pause explicitly. Every pause is time-boxed,
+  // capped per session, and logged as one GOOGLE_SIGNIN webhook row.
+  const GOOGLE_SIGNIN_URL =
+    'https://accounts.google.com/ServiceLogin?continue=https://docs.google.com/';
+  let signInGraceTimerId = null;
+
+  const clearSignInGraceTimer = () => {
+    if (signInGraceTimerId === null) {
+      return;
+    }
+    if (typeof win?.clearInterval === 'function') {
+      win.clearInterval(signInGraceTimerId);
+    } else {
+      clearInterval(signInGraceTimerId);
+    }
+    signInGraceTimerId = null;
+  };
+
+  function renderSignInGrace() {
+    const grace = controller.getSignInGrace();
+    if (!grace.active) {
+      clearSignInGraceTimer();
+      if (signInGraceBanner) {
+        signInGraceBanner.hidden = true;
+      }
+      return;
+    }
+    showSignInGraceBanner(
+      `Google sign-in pause: ${grace.remainingSec}s left. Nothing is counted as malpractice until it ends.`
+    );
+  }
+
+  const startSignInGraceTicker = () => {
+    clearSignInGraceTimer();
+    renderSignInGrace();
+    signInGraceTimerId = scheduleInterval(() => {
+      if (!isExamActive) {
+        clearSignInGraceTimer();
+        return;
+      }
+      renderSignInGrace();
+    }, 1000);
+    examCleanups.push(clearSignInGraceTimer);
+  };
+
+  signInExamBtn?.addEventListener?.('click', async () => {
+    if (!isExamActive) {
+      return;
+    }
+    const grace = await controller.beginSignInGrace();
+    if (!grace.granted) {
+      if (malpracticeToast) {
+        malpracticeToast.textContent =
+          'No Google sign-in pause left in this session. Ask your invigilator for the Teacher Unlock Key.';
+        malpracticeToast.hidden = false;
+        if (toastTimerId) {
+          clearTimeout(toastTimerId);
+        }
+        toastTimerId = setTimeout(() => {
+          if (malpracticeToast) {
+            malpracticeToast.hidden = true;
+          }
+        }, TOAST_AUTO_HIDE_MS);
+      }
+      return;
+    }
+    try {
+      win?.open?.(GOOGLE_SIGNIN_URL, '_blank', 'noopener');
+    } catch {
+      // A blocked pop-up still leaves the pause running, so the detour is never punished.
+    }
+    startSignInGraceTicker();
+  });
+
+  signInGraceBackBtn?.addEventListener?.('click', () => {
+    controller.endSignInGrace();
+    renderSignInGrace();
+  });  fsWarningReenterBtn?.addEventListener?.('click', () => requestFullscreenSafe());
 
   function formatLocalClock() {
     try {
@@ -1953,6 +2189,16 @@ export function initStudentPage(
       unlockError.hidden = true;
       unlockError.textContent = '';
     }
+  }
+
+  function showSignInGraceBanner(message) {
+    if (!signInGraceBanner) {
+      return;
+    }
+    if (signInGraceText && message) {
+      signInGraceText.textContent = message;
+    }
+    signInGraceBanner.hidden = false;
   }
 
   function showMalpracticeAlert(alertMessage, state) {
@@ -2700,7 +2946,14 @@ export function initStudentPage(
         return;
       }
       // The app cannot see Google's session, so the candidate confirms it before monitoring starts.
-      if (googleSignInCheckbox && !googleSignInCheckbox.checked) {
+      if (requiresSignIn && signInSupport && !signInSupport.supported) {
+        showError(
+          startError,
+          'This paper needs a Google sign-in that this browser cannot pass to the embedded form. Open the link in Chrome or Edge on a laptop or Android phone, or ask your invigilator for a paper that does not require sign-in.'
+        );
+        return;
+      }
+      if (requiresSignIn && googleSignInCheckbox && !googleSignInCheckbox.checked) {
         showError(
           startError,
           'Sign in to Google first: press "Sign in to Google", sign in, return to this tab and tick the box.'
@@ -2781,6 +3034,10 @@ export function initStudentPage(
         if (examIframe) {
           examIframe.hidden = false;
           examIframe.src = started.formUrl;
+        }
+        if (signInExamBtn) {
+          // Only a paper that asks for Google sign-in can need an exempt sign-in detour.
+          signInExamBtn.hidden = !requiresSignIn;
         }
         populateStealthWatermark(activeWatermarkTiles);
         populateAiCanary(activeAiCanaryText);
