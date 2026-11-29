@@ -96,46 +96,7 @@
         </section>
 
         <section id="setup-step-rules" class="step-panel" aria-labelledby="setup-step-rules-heading" hidden>
-          <h2 id="setup-step-rules-heading" tabindex="-1">Keys and rules</h2>
-          <div id="rules-error" class="alert-banner alert-error" role="alert" hidden></div>
-
-          <div class="field-group">
-            <label for="exam-pin">Exam Access Key (Announced at Start)</label>
-            <div class="input-with-action">
-              <input
-                id="exam-pin"
-                name="examPin"
-                type="text"
-                required
-                placeholder="EXM-9X4K-2026"
-                autocomplete="off"
-                spellcheck="false"
-              />
-              <button type="button" id="gen-exam-key-btn" class="btn btn-secondary">
-                Generate Key
-              </button>
-            </div>
-            <span class="field-hint">AES-256-GCM key candidates enter to unlock the examination paper.</span>
-          </div>
-
-          <div class="field-group">
-            <label for="unlock-pin">Teacher Unlock Key (Invigilator Override)</label>
-            <div class="input-with-action">
-              <input
-                id="unlock-pin"
-                name="unlockPin"
-                type="text"
-                required
-                placeholder="TCH-7M2P-9Q4W-K3HD"
-                autocomplete="off"
-                spellcheck="false"
-              />
-              <button type="button" id="gen-unlock-key-btn" class="btn btn-secondary">
-                Generate Key
-              </button>
-            </div>
-            <span class="field-hint">Only the invigilator uses this key to unlock a locked-out terminal or re-admit a candidate after a crash/reload. Minimum 8 characters mixing letters and numbers — use Generate Key.</span>
-          </div>
+          <h2 id="setup-step-rules-heading" tabindex="-1">Rules</h2>
 
           <div class="field-group">
             <label for="max-strikes">Max Strikes Before Lockout</label>
@@ -207,6 +168,45 @@
         <section id="setup-step-link" class="step-panel" aria-labelledby="setup-step-link-heading" hidden>
           <h2 id="setup-step-link-heading" tabindex="-1">Student link</h2>
           <div id="setup-error" class="alert-banner alert-error" role="alert" hidden></div>
+
+          <div class="field-group">
+            <label for="exam-pin">Exam Access Key (Announced at Start)</label>
+            <div class="input-with-action">
+              <input
+                id="exam-pin"
+                name="examPin"
+                type="text"
+                required
+                placeholder="EXM-9X4K-2026"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button type="button" id="gen-exam-key-btn" class="btn btn-secondary">
+                Generate Key
+              </button>
+            </div>
+            <span class="field-hint">AES-256-GCM key candidates enter to unlock the examination paper.</span>
+          </div>
+
+          <div class="field-group">
+            <label for="unlock-pin">Teacher Unlock Key (Invigilator Override)</label>
+            <div class="input-with-action">
+              <input
+                id="unlock-pin"
+                name="unlockPin"
+                type="text"
+                required
+                placeholder="TCH-7M2P-9Q4W-K3HD"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button type="button" id="gen-unlock-key-btn" class="btn btn-secondary">
+                Generate Key
+              </button>
+            </div>
+            <span class="field-hint">Only the invigilator uses this key to unlock a locked-out terminal or re-admit a candidate after a crash/reload. Minimum 8 characters mixing letters and numbers — use Generate Key.</span>
+          </div>
+
           <p id="setup-summary" class="setup-summary"></p>
 
           <div id="result-panel" class="result-panel" hidden>
@@ -221,6 +221,8 @@
               </a>
             </div>
           </div>
+
+          <button type="button" id="new-exam-btn" class="btn btn-secondary btn-block">Reset and set up a new exam</button>
 
           <div class="step-actions">
             <button type="button" id="setup-link-back-btn" class="btn btn-secondary">Back</button>

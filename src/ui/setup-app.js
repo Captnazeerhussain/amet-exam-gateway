@@ -683,7 +683,6 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
   }
 
   const paperError = doc.getElementById('paper-error');
-  const rulesError = doc.getElementById('rules-error');
   const summaryEl = doc.getElementById('setup-summary');
   const generateBtn = doc.getElementById('generate-link-btn');
   const stepFlow = createStepFlow(doc, {
@@ -701,7 +700,7 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
     }
   };
 
-  for (const input of [
+  const allFields = [
     titleInput,
     formUrlInput,
     rosterInput,
@@ -711,7 +710,10 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
     lockModeSelect,
     devicePolicySelect,
     webhookInput,
-  ]) {
+  ];
+  // The values the page opened with, so a new exam starts from the same place.
+  const startValues = allFields.map((input) => input?.value ?? '');
+  for (const input of allFields) {
     input?.addEventListener('input', hideLink);
     input?.addEventListener('change', hideLink);
   }
@@ -728,14 +730,14 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
     return errors.length > 0 ? describeRosterProblem(errors) : '';
   }
 
-  function findRulesProblem() {
+  function findKeyProblem() {
     if (!(examPinInput?.value || '').trim()) {
       return 'Enter an Exam Access Key or press Generate Key.';
     }
     return describeWeakUnlockKey(unlockPinInput?.value || '') || '';
   }
 
-  // Keys are left out on purpose: this screen may be projected or shared.
+  // Keys are not repeated here; they have their own fields above the summary.
   function renderSummary() {
     if (!summaryEl) {
       return;
@@ -817,7 +819,7 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    for (const box of [paperError, rulesError, errorBanner]) {
+    for (const box of [paperError, errorBanner]) {
       showError(box, '');
     }
     const step = stepFlow.current();
@@ -829,17 +831,36 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
       }
       stepFlow.go(2);
     } else if (step === 2) {
-      const problem = findRulesProblem();
-      if (problem) {
-        showError(rulesError, problem);
-        return;
-      }
       renderSummary();
       stepFlow.go(3);
     } else {
       renderSummary();
+      const problem = findKeyProblem();
+      if (problem) {
+        hideLink();
+        showError(errorBanner, problem);
+        return;
+      }
       await createLink();
     }
+  });
+
+  doc.getElementById('new-exam-btn')?.addEventListener('click', () => {
+    const ask = globalThis.confirm;
+    if (typeof ask === 'function' && !ask('Clear every field and start a new exam? The current link stays valid for anyone who already has it.')) {
+      return;
+    }
+    allFields.forEach((input, i) => {
+      if (input) {
+        input.value = startValues[i];
+      }
+    });
+    hideLink();
+    for (const box of [paperError, errorBanner]) {
+      showError(box, '');
+    }
+    refreshRosterStatus();
+    stepFlow.go(1);
   });
 
   doc.getElementById('setup-rules-back-btn')?.addEventListener('click', () => stepFlow.go(1));

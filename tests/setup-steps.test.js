@@ -101,22 +101,60 @@ test('paper step blocks a blank title, a bad form link and a broken class list',
   assert.equal(page.el('paper-error').hidden, true);
 });
 
-test('rules step blocks a blank exam key and a weak teacher key', async () => {
+test('both key generators are on the last step and never hidden', () => {
+  const section = (id) => {
+    const start = html.indexOf(`<section id="${id}"`);
+    return html.slice(start, html.indexOf('</section>', start));
+  };
+  const link = section('setup-step-link');
+  const beforeResult = link.slice(0, link.indexOf('id="result-panel"'));
+  for (const id of ['exam-pin', 'gen-exam-key-btn', 'unlock-pin', 'gen-unlock-key-btn']) {
+    assert.ok(beforeResult.includes(`id="${id}"`), `${id} is shown on the last step`);
+    assert.ok(!section('setup-step-rules').includes(`id="${id}"`), `${id} left the rules step`);
+  }
+  assert.doesNotMatch(beforeResult, /<details/);
+});
+
+test('rules step continues before any key is entered', async () => {
   const page = openSetupPage();
   page.fillPaper();
   await page.submit();
-  page.fillRules();
+  await page.submit();
+  assert.equal(page.step(), 3);
+});
+
+test('link step blocks a blank exam key and a weak teacher key', async () => {
+  const page = openSetupPage();
+  await page.toLink();
 
   page.el('exam-pin').value = ' ';
   await page.submit();
-  assert.equal(page.step(), 2);
-  assert.match(page.el('rules-error').textContent, /Exam Access Key/);
+  assert.equal(page.step(), 3);
+  assert.match(page.el('setup-error').textContent, /Exam Access Key/);
+  assert.equal(page.el('result-panel').hidden, true);
 
   page.el('exam-pin').value = 'EXM-SET-2026';
   page.el('unlock-pin').value = 'short1';
   await page.submit();
-  assert.equal(page.step(), 2);
-  assert.match(page.el('rules-error').textContent, /Teacher Unlock Key/);
+  assert.match(page.el('setup-error').textContent, /Teacher Unlock Key/);
+  assert.equal(page.el('result-panel').hidden, true);
+});
+
+test('new keys can be generated on the last step and make a new link', async () => {
+  const page = openSetupPage();
+  await page.toLink();
+  await page.submit();
+  const first = page.el('student-link-output').value;
+
+  await page.click('gen-exam-key-btn');
+  await page.click('gen-unlock-key-btn');
+  assert.equal(page.step(), 3);
+  assert.equal(page.el('result-panel').hidden, true);
+  assert.notEqual(page.el('exam-pin').value, 'EXM-SET-2026');
+
+  await page.submit();
+  assert.equal(page.el('result-panel').hidden, false);
+  assert.notEqual(page.el('student-link-output').value, first);
 });
 
 test('Enter on step 1 or 2 continues and creates no link', async () => {
@@ -215,10 +253,10 @@ test('Tools tab shows the decoder and sets aria-selected', async () => {
 
 test('a step error is scrolled into view', async () => {
   const page = openSetupPage();
-  page.fillPaper();
+  await page.toLink();
+  page.el('exam-pin').value = '';
   await page.submit();
-  await page.submit();
-  assert.deepEqual(page.el('rules-error').scrolls, [{ block: 'nearest' }]);
+  assert.deepEqual(page.el('setup-error').scrolls, [{ block: 'nearest' }]);
 });
 
 test('a new link is scrolled into view and focus returns to the main button', async () => {
@@ -236,4 +274,31 @@ test('warn-only summary does not promise a lockout', async () => {
   const summary = page.el('setup-summary').textContent;
   assert.doesNotMatch(summary, /Lockout after/);
   assert.match(summary, /Strike limit: 4 strikes/);
+});
+
+test('New exam clears every field and the link and returns to step 1', async () => {
+  const page = openSetupPage();
+  const fields = [
+    'exam-title', 'form-url', 'roster-input', 'exam-pin', 'unlock-pin',
+    'max-strikes', 'lock-mode', 'device-policy', 'webhook-url',
+  ];
+  const start = Object.fromEntries(fields.map((id) => [id, page.el(id).value]));
+  await page.toLink();
+  page.el('roster-input').value = 'R-01, Riya Patel';
+  page.el('webhook-url').value = 'https://script.google.com/macros/s/x/exec';
+  await page.submit();
+  assert.equal(page.el('result-panel').hidden, false);
+
+  await page.click('new-exam-btn');
+  assert.equal(page.step(), 1);
+  assert.equal(page.el('result-panel').hidden, true);
+  assert.equal(page.el('student-link-output').value, '');
+  assert.equal(page.el('setup-error').hidden, true);
+  for (const id of fields) assert.equal(page.el(id).value, start[id], id);
+});
+
+test('New exam button sits on the last step', () => {
+  const start = html.indexOf('<section id="setup-step-link"');
+  const link = html.slice(start, html.indexOf('</section>', start));
+  assert.match(link, /id="new-exam-btn"/);
 });

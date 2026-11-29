@@ -365,3 +365,57 @@ test('an already submitted exam shows on step 1', async () => {
   assert.equal(step(again), 1);
   assert.match(again.el('details-error').textContent, /already been saved and submitted/);
 });
+
+/** A 1920x1080 laptop at 150% Windows scaling, with the browser zoomed to the given level. */
+function zoomTo(page, zoom) {
+  page.win.screen = { width: 1280, height: 720 };
+  page.win.innerWidth = Math.round(1280 / zoom);
+  page.win.innerHeight = Math.round(720 / zoom);
+}
+
+for (const zoom of [0.8, 1.1]) {
+  test(`browser zoomed to ${Math.round(zoom * 100)}% does not start the exam and says how to fix it`, async () => {
+    const { page, streams } = await openWithStreams();
+    await toRules(page);
+    zoomTo(page, zoom);
+    const focused = page.el('start-exam-btn').focused;
+    await page.submit();
+    assert.equal(page.el('exam-stage').hidden, true);
+    assert.equal(step(page), 3);
+    assert.match(page.el('start-error').textContent, /zoom to 100%.*Ctrl and 0/);
+    assert.equal(page.el('start-exam-btn').disabled, false);
+    assert.equal(page.el('start-exam-btn').focused, focused + 1);
+    assert.equal(streams[0].video.stopped, false);
+    assert.equal(page.store.size, 0);
+  });
+}
+
+test('after the zoom is fixed, Begin starts the exam', async () => {
+  const page = await openStudentPage();
+  await toRules(page);
+  zoomTo(page, 0.8);
+  await page.submit();
+  zoomTo(page, 1);
+  await begin(page);
+  assert.equal(page.el('exam-stage').hidden, false);
+  assert.equal(page.el('start-error').hidden, true);
+});
+
+test('a page that fills the screen shortly after fullscreen still starts', async () => {
+  const page = await openStudentPage();
+  await toRules(page);
+  page.win.innerHeight = 940;
+  setTimeout(() => {
+    page.win.innerHeight = 1080;
+  }, 250);
+  await page.submit();
+  assert.equal(page.el('exam-stage').hidden, false);
+});
+
+test('phones are not held to the laptop zoom rule', async () => {
+  const page = await openStudentPage({ userAgent: IPHONE_UA });
+  await toRules(page);
+  zoomTo(page, 0.8);
+  await begin(page);
+  assert.equal(page.el('exam-stage').hidden, false);
+});

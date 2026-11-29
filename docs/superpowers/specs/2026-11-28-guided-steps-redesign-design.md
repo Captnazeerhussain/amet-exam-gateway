@@ -98,9 +98,11 @@ sign-out, because nothing signs in any more.
 1. **Paper.** Title, form link, class list (optional). A short checklist by the link:
    responders "Anyone with the link", editors "Restricted", no sign-in settings,
    no file-upload questions.
-2. **Keys and rules.** Exam key and teacher key with Generate, strikes, violation
-   mode, allowed devices, logging web address (optional) with the setup guide folded.
-3. **Student link.** Summary of choices, **Create student link**, copy and preview.
+2. **Rules.** Strikes, violation mode, allowed devices, logging web address
+   (optional) with the setup guide folded.
+3. **Student link.** Exam key and teacher key with Generate, always shown so new keys
+   can be made at any time; summary of choices, **Create student link**, copy and
+   preview. The keys are checked here.
 
 **Continue** checks that step's required fields; the full check stays where it is
 today, and its error is shown on step 3. Changing any field hides a link already

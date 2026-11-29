@@ -1738,6 +1738,15 @@ export function initStudentPage(
     return Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
   }
 
+  function readWindowSize() {
+    return {
+      screenWidth: win?.screen?.width || win?.innerWidth || 0,
+      screenHeight: win?.screen?.height || win?.innerHeight || 0,
+      innerWidth: win?.innerWidth || 0,
+      innerHeight: win?.innerHeight || 0,
+    };
+  }
+
   function updateHudState(state, cameraOkFlag, rms) {
     if (strikePill && state) {
       strikePill.textContent = `Strikes: ${state.strikes} / ${state.maxStrikes}`;
@@ -2083,10 +2092,7 @@ export function initStudentPage(
         isFullscreen,
         hasFocus: effectiveHasFocus,
         visibilityState,
-        screenWidth: win?.screen?.width || win?.innerWidth || 0,
-        screenHeight: win?.screen?.height || win?.innerHeight || 0,
-        innerWidth: win?.innerWidth || 0,
-        innerHeight: win?.innerHeight || 0,
+        ...readWindowSize(),
         screenExtended: Boolean(win?.screen?.isExtended),
       };
       const tickRes = await controller.evaluateTick(snapshot, Date.now(), captureSnapshotBase64);
@@ -2488,6 +2494,27 @@ export function initStudentPage(
       return isCurrentlyFullscreen();
     };
 
+    // The same size rule the live monitor strikes on. Browser zoom breaks it, so it is checked
+    // before the exam starts. The window may take a moment to resize after entering fullscreen.
+    const pageFillsScreen = async () => {
+      for (let attempt = 0; ; attempt += 1) {
+        const { violation } = evaluateRuntimeIntegrity({
+          deviceType: envCheck.deviceType,
+          isFullscreen: true,
+          hasFocus: true,
+          visibilityState: 'visible',
+          ...readWindowSize(),
+        });
+        if (violation !== 'SIDE_PANEL_OR_SPLIT_VIEW') {
+          return true;
+        }
+        if (attempt === 5) {
+          return false;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    };
+
     const detailsMissing = () =>
       [studentNameInput, rollIdInput, examPinInput].some((input) => !(input?.value || '').trim());
 
@@ -2511,14 +2538,24 @@ export function initStudentPage(
       setStartPending(true);
       ensureAudioContext();
       // Requested before any await so the click still counts as a user gesture.
-      if (envCheck.supportsFullscreen && !(await enterFullscreen())) {
-        showError(
-          startError,
-          'Fullscreen did not start. Allow Fullscreen for this site and press the button again (F11 does not count).'
-        );
+      const stopAtRules = (message) => {
+        showError(startError, message);
         setStartPending(false);
         refocus(startExamBtn, 3);
-        return;
+      };
+      if (envCheck.supportsFullscreen) {
+        if (!(await enterFullscreen())) {
+          stopAtRules(
+            'Fullscreen did not start. Allow Fullscreen for this site and press the button again (F11 does not count).'
+          );
+          return;
+        }
+        if (!(await pageFillsScreen())) {
+          stopAtRules(
+            'The page does not fill your screen, so the exam cannot start. Set browser zoom to 100% (press Ctrl and 0, or Command and 0 on a Mac), close any side panel or split screen, then press Begin exam again.'
+          );
+          return;
+        }
       }
 
       attachPreview(hudVideo, stream);
