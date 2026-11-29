@@ -2804,7 +2804,7 @@ export function initStudentPage(
           return;
         }
         const detailMessages = {
-          INVALID_EXAM_PIN: 'Incorrect Exam Access Key. Verify the key announced by your teacher and retry.',
+          INVALID_EXAM_PIN: 'Incorrect Exam Access Key. Verify the key announced by your teacher and retry. If it is correct, this exam link may have been altered: ask your invigilator for the original link.',
           FORM_ALREADY_SUBMITTED:
             'Your examination form has already been saved and submitted. Access to the form is obsolete and cannot be reopened.',
           KEY_ALREADY_USED:

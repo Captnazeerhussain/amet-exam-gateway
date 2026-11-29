@@ -93,7 +93,7 @@ test('createExamEnvelope hides secrets in base64url envelope, exposes metadata, 
   assert.ok(!rawJson.includes('TCH-998877'), 'unlockPin must not appear in plaintext envelope');
 
   const meta = parseEnvelopeMetadata(token);
-  assert.equal(meta.v, 2);
+  assert.equal(meta.v, 3);
   assert.ok(token.length < 400, `Expected compact token < 400 chars, got ${token.length}`);
   assert.equal(meta.maxStrikes, 3);
   assert.equal(meta.lockMode, 'hard-lock');
