@@ -1101,6 +1101,8 @@ export function initStudentPage(
   const studentNameInput = doc.getElementById('student-name');
   const rollIdInput = doc.getElementById('roll-id');
   const examPinInput = doc.getElementById('exam-pin');
+  const googleSignInLink = doc.getElementById('google-signin-link');
+  const googleSignInCheckbox = doc.getElementById('google-signin-checkbox');
   const confirmEnvCheckbox = doc.getElementById('confirm-environment-checkbox');
   const resumeFieldGroup = doc.getElementById('resume-field-group');
   const resumePinInput = doc.getElementById('resume-pin');
@@ -2525,6 +2527,14 @@ export function initStudentPage(
         failCamera(mediaMessage(media.reason));
         return;
       }
+      // The app cannot see Google's session, so the candidate confirms it before monitoring starts.
+      if (googleSignInCheckbox && !googleSignInCheckbox.checked) {
+        showError(
+          startError,
+          'Sign in to Google first: press "Sign in to Google", sign in, return to this tab and tick the box.'
+        );
+        return;
+      }
       if (confirmEnvCheckbox && !confirmEnvCheckbox.checked) {
         showError(startError, 'Tick the box to confirm the rules, then press Begin exam.');
         return;
@@ -2686,6 +2696,15 @@ export function initStudentPage(
       }
     });
 
+    const unlockSignInBox = (event) => {
+      // Button 2 is a right click, which opens only a menu.
+      if (googleSignInCheckbox && event?.button !== 2) {
+        googleSignInCheckbox.disabled = false;
+      }
+    };
+    googleSignInLink?.addEventListener('click', unlockSignInBox);
+    googleSignInLink?.addEventListener('auxclick', unlockSignInBox);
+
     cameraBackBtn?.addEventListener('click', () => showStep(1));
     rulesBackBtn?.addEventListener('click', () => showStep(2));
     submittedReexamBtn?.addEventListener('click', () => showStep(1));
@@ -2720,6 +2739,10 @@ export function initStudentPage(
         if (resumePinInput) resumePinInput.value = '';
         if (scoreUrlInput) scoreUrlInput.value = '';
         if (confirmEnvCheckbox) confirmEnvCheckbox.checked = false;
+        if (googleSignInCheckbox) {
+          googleSignInCheckbox.checked = false;
+          googleSignInCheckbox.disabled = true;
+        }
         if (resumeFieldGroup) resumeFieldGroup.hidden = true;
         clearStepErrors();
         releaseCheckStream();
@@ -2731,7 +2754,8 @@ export function initStudentPage(
         showStep(1);
 
         if (teacherResetSuccess) {
-          teacherResetSuccess.textContent = 'Browser cleared. A re-exam or the next student can start now.';
+          teacherResetSuccess.textContent =
+            'Browser cleared. A re-exam or the next student can start now. On a shared computer, also use Sign out of Google below.';
           teacherResetSuccess.hidden = false;
         }
       });
