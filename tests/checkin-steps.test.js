@@ -23,6 +23,7 @@ async function toRules(page) {
   await toCamera(page);
   await page.submit();
   await page.submit();
+  page.el('google-signin-checkbox').checked = true;
   page.el('confirm-environment-checkbox').checked = true;
 }
 
@@ -52,8 +53,8 @@ function deferred() {
   return { promise, resolve };
 }
 
-test('index.html has no sign-in or fullscreen gate', () => {
-  assert.doesNotMatch(indexHtml(), /google-signin|enter-fullscreen-gate-btn|fullscreen-gate-status/);
+test('index.html has no fullscreen gate', () => {
+  assert.doesNotMatch(indexHtml(), /enter-fullscreen-gate-btn|fullscreen-gate-status/);
 });
 
 test('blank details block Continue', async () => {

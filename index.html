@@ -163,6 +163,21 @@
               Camera, microphone and fullscreen are monitored throughout the exam.
             </div>
 
+            <div class="signin-block">
+              <p><strong>Sign in to Google first.</strong> Use a normal browser window, not Incognito or Guest. Come back to this tab afterwards.</p>
+              <a
+                id="google-signin-link"
+                class="btn btn-secondary btn-block"
+                href="https://accounts.google.com/ServiceLogin?continue=https://myaccount.google.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+              >Sign in to Google (opens a new tab)</a>
+              <label class="confirm-check-row" for="google-signin-checkbox">
+                <input id="google-signin-checkbox" type="checkbox" required disabled />
+                <span>I have signed in to Google in this browser.</span>
+              </label>
+            </div>
+
             <label class="confirm-check-row" for="confirm-environment-checkbox">
               <input id="confirm-environment-checkbox" type="checkbox" required />
               <span>I will do this exam on my own, and I have closed all other tabs and apps.</span>
@@ -198,6 +213,16 @@
               Clear Browser for Re-Exam
             </button>
           </div>
+          <p class="field-hint">
+            Shared computer?
+            <a
+              id="google-signout-link"
+              href="https://accounts.google.com/Logout"
+              target="_blank"
+              rel="noopener noreferrer"
+            >Sign out of Google</a>
+            before the next student.
+          </p>
         </details>
       </section>
     </main>

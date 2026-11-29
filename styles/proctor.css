@@ -587,6 +587,21 @@ summary:focus-visible,
   font-weight: 600;
 }
 
+.signin-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.signin-block p {
+  margin: 0;
+  font-size: 0.86rem;
+}
+
+.signin-block .confirm-check-row {
+  margin-bottom: 0;
+}
+
 .step-card #teacher-reset-panel {
   margin-top: 1rem;
 }

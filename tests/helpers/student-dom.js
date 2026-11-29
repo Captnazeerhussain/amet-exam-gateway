@@ -76,7 +76,7 @@ export async function openStudentPage({
     const el = {
       id,
       hidden: /\shidden\b/.test(attrs),
-      disabled: false,
+      disabled: /\sdisabled\b/.test(attrs),
       checked: false,
       open: false,
       value: '',
