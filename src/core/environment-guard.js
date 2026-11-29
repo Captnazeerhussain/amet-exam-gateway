@@ -11,6 +11,8 @@ const IOS_ALT_BROWSER_RE = /CriOS\/|FxiOS\/|EdgiOS\//i;
 const EXTENSION_URL_RE = /^(chrome-extension|moz-extension|safari-web-extension):\/\//i;
 const FIREFOX_RE = /\b(?:Firefox|FxiOS)\/\d+/i;
 
+export const ALLOWED_AUTH_ORIGINS = Object.freeze(['https://accounts.google.com']);
+
 const ALLOWED_STRUCTURAL_TAGS = new Set([
   'HEAD',
   'BODY',
@@ -228,4 +230,26 @@ export function isUnauthorizedDomNode(node, allowedIds = ['proctor-app']) {
   }
 
   return true;
+}
+
+/**
+ * Validate whether a navigation or popup URL targets an allowlisted Google Auth origin.
+ * Rejects non-HTTPS URLs, malformed URLs, and lookalike subdomains.
+ * @param {string} urlOrOrigin
+ * @param {readonly string[]} [allowedOrigins]
+ * @returns {boolean}
+ */
+export function isAllowedAuthOrigin(urlOrOrigin, allowedOrigins = ALLOWED_AUTH_ORIGINS) {
+  if (typeof urlOrOrigin !== 'string' || urlOrOrigin.trim().length === 0) {
+    return false;
+  }
+  try {
+    const parsed = new URL(urlOrOrigin);
+    if (parsed.protocol !== 'https:') {
+      return false;
+    }
+    return allowedOrigins.includes(parsed.origin);
+  } catch {
+    return false;
+  }
 }

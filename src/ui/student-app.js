@@ -4,6 +4,7 @@ import {
   evaluateGoogleSignInInFrame,
   evaluateRuntimeIntegrity,
   isUnauthorizedDomNode,
+  isAllowedAuthOrigin,
 } from '../core/environment-guard.js';
 import {
   validateMediaTracks,
@@ -283,23 +284,32 @@ export function createExamSessionController(deps) {
   let blurStartedAtMs = null;
   let isSubmitted = false;
   let isViewingScore = false;
+  let isAuthenticating = false;
+  let authRedirectState = null;
   let signInGraceUntilMs = null;
   let signInGraceAttempts = 0;
+
+  function authStateKey() {
+    return `proctor_auth_state_${meta.unlockHash.slice(0, 16)}`;
+  }
 
   /**
    * Describe the current Google sign-in pause without changing anything but expired state.
    * @param {number} [nowMs]
-   * @returns {{ active: boolean, remainingSec: number, attemptsUsed: number, attemptsLeft: number }}
+   * @returns {{ active: boolean, isAuthenticating: boolean, remainingSec: number, attemptsUsed: number, attemptsLeft: number }}
    */
   function signInGraceStatus(nowMs = Date.now()) {
     const currentMs = Number.isFinite(nowMs) ? nowMs : Date.now();
     if (signInGraceUntilMs !== null && currentMs >= signInGraceUntilMs) {
       signInGraceUntilMs = null;
+      isAuthenticating = false;
     }
     const remainingMs = signInGraceUntilMs === null ? 0 : signInGraceUntilMs - currentMs;
+    const active = remainingMs > 0;
     return {
-      active: remainingMs > 0,
-      remainingSec: remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0,
+      active,
+      isAuthenticating: isAuthenticating || active,
+      remainingSec: active ? Math.ceil(remainingMs / 1000) : 0,
       attemptsUsed: signInGraceAttempts,
       attemptsLeft: Math.max(0, SIGN_IN_GRACE_MAX_ATTEMPTS - signInGraceAttempts),
     };
@@ -310,7 +320,7 @@ export function createExamSessionController(deps) {
    * strike or sent as a malpractice alert; one informational GOOGLE_SIGNIN event is logged so the
    * invigilator can see the detour.
    * @param {number} [nowMs]
-   * @returns {Promise<{ granted: boolean, graceSeconds: number, reason: string | null, active: boolean, remainingSec: number, attemptsUsed: number, attemptsLeft: number }>}
+   * @returns {Promise<{ granted: boolean, graceSeconds: number, reason: string | null, active: boolean, isAuthenticating: boolean, remainingSec: number, attemptsUsed: number, attemptsLeft: number }>}
    */
   async function beginSignInGrace(nowMs = Date.now()) {
     ensureStarted();
@@ -325,6 +335,7 @@ export function createExamSessionController(deps) {
     }
     signInGraceAttempts += 1;
     signInGraceUntilMs = currentMs + SIGN_IN_GRACE_MS;
+    isAuthenticating = true;
     const graceSeconds = Math.round(SIGN_IN_GRACE_MS / 1000);
     void safeEnqueue(
       'GOOGLE_SIGNIN',
@@ -337,11 +348,146 @@ export function createExamSessionController(deps) {
   /**
    * Close the pause early, when the candidate says they are back.
    * @param {number} [nowMs]
-   * @returns {{ active: boolean, remainingSec: number, attemptsUsed: number, attemptsLeft: number }}
+   * @returns {{ active: boolean, isAuthenticating: boolean, remainingSec: number, attemptsUsed: number, attemptsLeft: number }}
    */
   function endSignInGrace(nowMs = Date.now()) {
     signInGraceUntilMs = null;
+    isAuthenticating = false;
+    authRedirectState = null;
     return signInGraceStatus(nowMs);
+  }
+
+  /**
+   * Start an allowlisted Google OAuth flow (same-window redirect preferred, or popup fallback).
+   * Pauses blur/visibilitychange strike listeners via `isAuthenticating` until completion or timeout.
+   * @param {{ url: string, mode?: 'redirect' | 'popup', state?: string, nowMs?: number }} [options]
+   */
+  async function beginAuthFlow(options = {}) {
+    ensureStarted();
+    const currentMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
+    const url = typeof options.url === 'string' ? options.url : '';
+    const mode = options.mode === 'popup' ? 'popup' : 'redirect';
+
+    if (!isAllowedAuthOrigin(url)) {
+      return {
+        granted: false,
+        graceSeconds: 0,
+        reason: 'UNAUTHORIZED_AUTH_ORIGIN',
+        mode,
+        url: '',
+        state: null,
+        ...signInGraceStatus(currentMs),
+      };
+    }
+
+    const grace = await beginSignInGrace(currentMs);
+    if (!grace.granted) {
+      return {
+        ...grace,
+        mode,
+        url: '',
+        state: null,
+      };
+    }
+
+    const stateNonce =
+      typeof options.state === 'string' && options.state.length > 0
+        ? options.state
+        : `auth_${Math.random().toString(36).slice(2, 12)}`;
+    authRedirectState = stateNonce;
+
+    if (mode === 'redirect') {
+      safeStorageSet(
+        sessionStore,
+        authStateKey(),
+        JSON.stringify({
+          state: stateNonce,
+          studentName: activeStudentName,
+          rollId: activeRollId,
+          sessionId: activeSessionId,
+          startedAtMs: currentMs,
+          expiresAtMs: currentMs + SIGN_IN_GRACE_MS,
+        })
+      );
+    }
+
+    return {
+      ...grace,
+      mode,
+      url,
+      state: stateNonce,
+    };
+  }
+
+  /**
+   * Complete an active OAuth flow (e.g., on callback/token receipt) and resume strike listeners.
+   * @param {{ state?: string, nowMs?: number }} [options]
+   */
+  function completeAuthFlow(options = {}) {
+    const currentMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
+    if (
+      typeof options.state === 'string' &&
+      options.state.length > 0 &&
+      authRedirectState &&
+      options.state !== authRedirectState
+    ) {
+      return {
+        completed: false,
+        reason: 'AUTH_STATE_MISMATCH',
+        ...signInGraceStatus(currentMs),
+      };
+    }
+    sessionStore.removeItem?.(authStateKey());
+    const status = endSignInGrace(currentMs);
+    return {
+      completed: true,
+      reason: null,
+      ...status,
+    };
+  }
+
+  /**
+   * Restore persisted proctoring context when returning from a same-window OAuth redirect.
+   * @param {{ callbackUrl?: string, nowMs?: number }} [options]
+   */
+  function restoreAuthRedirectState(options = {}) {
+    const currentMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
+    const raw = safeStorageGet(sessionStore, authStateKey());
+    if (!raw) {
+      return { restored: false, reason: 'NO_PENDING_AUTH_REDIRECT' };
+    }
+    sessionStore.removeItem?.(authStateKey());
+    isAuthenticating = false;
+    signInGraceUntilMs = null;
+    authRedirectState = null;
+
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') {
+        return { restored: false, reason: 'INVALID_AUTH_STATE' };
+      }
+      if (Number.isFinite(parsed.expiresAtMs) && currentMs > parsed.expiresAtMs) {
+        return { restored: false, reason: 'AUTH_REDIRECT_EXPIRED' };
+      }
+      if (typeof options.callbackUrl === 'string' && options.callbackUrl.length > 0) {
+        const parsedUrl = new URL(options.callbackUrl);
+        const hashParams = new URLSearchParams(parsedUrl.hash.replace(/^#/, ''));
+        const callbackState = parsedUrl.searchParams.get('state') || hashParams.get('state');
+        if (callbackState && parsed.state && callbackState !== parsed.state) {
+          return { restored: false, reason: 'AUTH_STATE_MISMATCH' };
+        }
+      }
+      return {
+        restored: true,
+        reason: null,
+        studentName: parsed.studentName || '',
+        rollId: parsed.rollId || '',
+        sessionId: parsed.sessionId || '',
+        state: parsed.state || '',
+      };
+    } catch {
+      return { restored: false, reason: 'INVALID_AUTH_STATE' };
+    }
   }
 
   function ensureStarted() {
@@ -575,8 +721,11 @@ export function createExamSessionController(deps) {
     blurStartedAtMs = null;
     isSubmitted = false;
     isViewingScore = false;
+    isAuthenticating = false;
+    authRedirectState = null;
     signInGraceUntilMs = null;
     signInGraceAttempts = 0;
+    sessionStore.removeItem?.(authStateKey());
 
     strikeEngine = createStrikeEngine({
       sessionKey: `proctor_strikes_${sessionId}`,
@@ -1180,8 +1329,11 @@ export function createExamSessionController(deps) {
     blurStartedAtMs = null;
     isSubmitted = false;
     isViewingScore = false;
+    isAuthenticating = false;
+    authRedirectState = null;
     signInGraceUntilMs = null;
     signInGraceAttempts = 0;
+    sessionStore.removeItem?.(authStateKey());
 
     return { cleared: true };
   }
@@ -1207,6 +1359,10 @@ export function createExamSessionController(deps) {
     beginSignInGrace,
     endSignInGrace,
     getSignInGrace: signInGraceStatus,
+    beginAuthFlow,
+    completeAuthFlow,
+    restoreAuthRedirectState,
+    getAuthState: signInGraceStatus,
   };
 }
 
@@ -1751,7 +1907,10 @@ export function initStudentPage(
     if (!isExamActive) {
       return;
     }
-    const grace = await controller.beginSignInGrace();
+    if (!isAllowedAuthOrigin(GOOGLE_SIGNIN_URL)) {
+      return;
+    }
+    const grace = await controller.beginAuthFlow({ url: GOOGLE_SIGNIN_URL, mode: 'popup' });
     if (!grace.granted) {
       if (malpracticeToast) {
         malpracticeToast.textContent =
@@ -1777,7 +1936,7 @@ export function initStudentPage(
   });
 
   signInGraceBackBtn?.addEventListener?.('click', () => {
-    controller.endSignInGrace();
+    controller.completeAuthFlow();
     renderSignInGrace();
   });  fsWarningReenterBtn?.addEventListener?.('click', () => requestFullscreenSafe());
 
@@ -2612,6 +2771,9 @@ export function initStudentPage(
     scheduleExamInterval(() => void closeIfSubmitted(), SUBMISSION_POLL_INTERVAL_MS);
 
     listenDuringExam(doc, 'visibilitychange', () => {
+      if (controller.getAuthState().isAuthenticating) {
+        return;
+      }
       // Browsers release the screen wake lock whenever the page is hidden; take it back.
       if (isExamActive && (doc.visibilityState || 'visible') === 'visible') {
         requestWakeLockSafe();
@@ -2620,11 +2782,21 @@ export function initStudentPage(
     });
     listenDuringExam(doc, 'fullscreenchange', () => void runRuntimeCheck());
     listenDuringExam(win, 'blur', () => {
+      if (controller.getAuthState().isAuthenticating) {
+        if (blurCheckTimerId) {
+          clearTimeout(blurCheckTimerId);
+          blurCheckTimerId = null;
+        }
+        return;
+      }
       if (blurCheckTimerId) {
         clearTimeout(blurCheckTimerId);
       }
       blurCheckTimerId = setTimeout(() => {
         blurCheckTimerId = null;
+        if (controller.getAuthState().isAuthenticating) {
+          return;
+        }
         void runRuntimeCheck();
       }, 250);
     });

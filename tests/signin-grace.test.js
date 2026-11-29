@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { isAllowedAuthOrigin } from '../src/core/environment-guard.js';
 import { buildStudentExamUrl } from '../src/ui/setup-app.js';
 import { createExamSessionController } from '../src/ui/student-app.js';
 import { openStudentPage, makeExamUrl, indexHtml, tick } from './helpers/student-dom.js';
@@ -208,4 +209,100 @@ test('index.html keeps a single, hidden-by-default sign-in pause surface', () =>
   assert.match(html, /id="google-signin-exam-btn"[^>]*\shidden/, 'the top-bar button must start hidden');
   // The pause copy must never promise a link that carries the paper address.
   assert.doesNotMatch(html, /google-signin-exam-btn[\s\S]{0,200}forms\/d\//);
+});
+
+test('isAllowedAuthOrigin only allows https://accounts.google.com and rejects lookalikes or AI sites', () => {
+  assert.equal(isAllowedAuthOrigin('https://accounts.google.com/ServiceLogin'), true);
+  assert.equal(isAllowedAuthOrigin('https://accounts.google.com/o/oauth2/v2/auth?client_id=123'), true);
+  assert.equal(isAllowedAuthOrigin('http://accounts.google.com/ServiceLogin'), false);
+  assert.equal(isAllowedAuthOrigin('https://accounts.google.com.evil.com/ServiceLogin'), false);
+  assert.equal(isAllowedAuthOrigin('https://chatgpt.com/'), false);
+  assert.equal(isAllowedAuthOrigin('javascript:alert(1)'), false);
+  assert.equal(isAllowedAuthOrigin(''), false);
+});
+
+test('beginAuthFlow sets isAuthenticating, rejects non-Google origins, and supports same-window redirect state restore', async () => {
+  const storage = createMemoryStorage();
+  const { token } = await buildStudentExamUrl('https://proctor.example/setup.html', {
+    title: 'OAuth Redirect Exam',
+    formUrl: 'https://docs.google.com/forms/d/e/1FAIpQLScGrace/viewform',
+    webhookUrl: WEBHOOK,
+    examPin: EXAM_PIN,
+    unlockPin: 'TCH-GRC-9999',
+    maxStrikes: 3,
+    lockMode: 'hard-lock',
+    devicePolicy: 'all-devices',
+  });
+  const controller = createExamSessionController({
+    token,
+    storage,
+    fetchFn: async () => ({ ok: true, json: async () => ({ ok: true, allowed: true }) }),
+  });
+  controller.checkEnvironment({ userAgent: DESKTOP_UA, webdriver: false });
+  await controller.startExam({
+    studentName: 'Riya Patel',
+    rollId: 'R-01',
+    examPin: EXAM_PIN,
+    tracks: LIVE_TRACKS,
+  });
+
+  // Unauthorized origin is rejected without pausing proctoring
+  const badAuth = await controller.beginAuthFlow({
+    url: 'https://chatgpt.com/',
+    mode: 'redirect',
+    nowMs: 1_000,
+  });
+  assert.equal(badAuth.granted, false);
+  assert.equal(badAuth.reason, 'UNAUTHORIZED_AUTH_ORIGIN');
+  assert.equal(controller.getAuthState(1_000).isAuthenticating, false);
+
+  // Valid Google Auth origin sets isAuthenticating and persists redirect state
+  const okAuth = await controller.beginAuthFlow({
+    url: GOOGLE_SIGNIN_URL,
+    mode: 'redirect',
+    state: 'nonce-123',
+    nowMs: 2_000,
+  });
+  assert.equal(okAuth.granted, true);
+  assert.equal(okAuth.isAuthenticating, true);
+  assert.equal(okAuth.mode, 'redirect');
+  assert.equal(okAuth.state, 'nonce-123');
+  assert.equal(controller.getAuthState(3_000).isAuthenticating, true);
+
+  // Simulate returning to the app on a fresh controller instance with the same storage
+  const restoredController = createExamSessionController({
+    token,
+    storage,
+    fetchFn: async () => ({ ok: true, json: async () => ({ ok: true, allowed: true }) }),
+  });
+  const restored = restoredController.restoreAuthRedirectState({
+    callbackUrl: 'https://proctor.example/index.html?code=abc&state=nonce-123',
+    nowMs: 10_000,
+  });
+  assert.equal(restored.restored, true);
+  assert.equal(restored.studentName, 'Riya Patel');
+  assert.equal(restored.rollId, 'R-01');
+  assert.equal(restoredController.getAuthState(10_000).isAuthenticating, false);
+});
+
+test('completeAuthFlow validates state nonce and resumes strike monitoring immediately', async () => {
+  const { controller } = await startExam();
+  await controller.beginAuthFlow({
+    url: GOOGLE_SIGNIN_URL,
+    mode: 'popup',
+    state: 'state-xyz',
+    nowMs: 1_000,
+  });
+  assert.equal(controller.getAuthState(2_000).isAuthenticating, true);
+  assert.equal((await controller.evaluateTick(awaySnap(), 2_500)).counted, false);
+
+  const mismatch = controller.completeAuthFlow({ state: 'wrong-state', nowMs: 3_000 });
+  assert.equal(mismatch.completed, false);
+  assert.equal(mismatch.reason, 'AUTH_STATE_MISMATCH');
+  assert.equal(controller.getAuthState(3_000).isAuthenticating, true);
+
+  const done = controller.completeAuthFlow({ state: 'state-xyz', nowMs: 3_500 });
+  assert.equal(done.completed, true);
+  assert.equal(done.isAuthenticating, false);
+  assert.equal((await controller.evaluateTick(awaySnap(), 4_000)).counted, true);
 });
