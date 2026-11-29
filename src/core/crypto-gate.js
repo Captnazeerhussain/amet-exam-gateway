@@ -6,6 +6,8 @@ const IV_BYTE_LENGTH = 12;
 const UNLOCK_HASH_BYTE_LENGTH = 32;
 const ENVELOPE_VERSION = 1;
 const ENVELOPE_VERSION_BINARY = 2;
+// Same layout as version 2, with the whole header sealed to the encrypted part.
+const ENVELOPE_VERSION_SEALED = 3;
 const BINARY_HEADER_LENGTH = 4 + SALT_BYTE_LENGTH + IV_BYTE_LENGTH + SALT_BYTE_LENGTH + UNLOCK_HASH_BYTE_LENGTH;
 const VALID_LOCK_MODES = new Set(['hard-lock', 'warn-only']);
 const VALID_DEVICE_POLICIES = new Set(['all-devices', 'phones-only']);
@@ -143,7 +145,11 @@ async function deriveExamKey(examPin, saltBytes, usages) {
  */
 function parseRawEnvelope(token) {
   const rawBytes = base64UrlToBytes(token);
-  if (rawBytes.length >= BINARY_HEADER_LENGTH + 16 && rawBytes[0] === ENVELOPE_VERSION_BINARY) {
+  const isSealed = rawBytes[0] === ENVELOPE_VERSION_SEALED;
+  if (
+    rawBytes.length >= BINARY_HEADER_LENGTH + 16 &&
+    (isSealed || rawBytes[0] === ENVELOPE_VERSION_BINARY)
+  ) {
     const flags = rawBytes[1];
     const maxStrikes = (rawBytes[2] << 8) | rawBytes[3];
     if (maxStrikes < 1) {
@@ -161,7 +167,9 @@ function parseRawEnvelope(token) {
     const cipherBytes = rawBytes.subarray(offset);
 
     return {
-      v: ENVELOPE_VERSION_BINARY,
+      v: rawBytes[0],
+      // Decryption fails if any sealed header byte (teacher key, strikes, modes) was edited.
+      sealedHeader: isSealed ? rawBytes.subarray(0, BINARY_HEADER_LENGTH) : null,
       saltBytes,
       ivBytes,
       cipherBytes,
@@ -403,19 +411,12 @@ export async function createExamEnvelope(config) {
       : [config.title.trim(), normalizedFormUrl, trimmedWebhookUrl]
   );
 
-  const cipherBuffer = await globalThis.crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv: ivBytes },
-    key,
-    encoder.encode(secretPayload)
-  );
-  const cipherBytes = new Uint8Array(cipherBuffer);
-
   const { saltHex: unlockSalt, hashHex: unlockHash } = await hashPin(unlockPin);
   const unlockSaltBytes = hexToBytes(unlockSalt);
   const unlockHashBytes = hexToBytes(unlockHash);
 
-  const packed = new Uint8Array(BINARY_HEADER_LENGTH + cipherBytes.length);
-  packed[0] = ENVELOPE_VERSION_BINARY;
+  const packed = new Uint8Array(BINARY_HEADER_LENGTH);
+  packed[0] = ENVELOPE_VERSION_SEALED;
   packed[1] =
     (config.lockMode === 'warn-only' ? 1 : 0) | (config.devicePolicy === 'phones-only' ? 2 : 0);
   packed[2] = (config.maxStrikes >> 8) & 0xff;
@@ -430,9 +431,18 @@ export async function createExamEnvelope(config) {
   offset += SALT_BYTE_LENGTH;
   packed.set(unlockHashBytes, offset);
   offset += UNLOCK_HASH_BYTE_LENGTH;
-  packed.set(cipherBytes, offset);
 
-  return bytesToBase64Url(packed);
+  const cipherBuffer = await globalThis.crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: ivBytes, additionalData: packed },
+    key,
+    encoder.encode(secretPayload)
+  );
+  const cipherBytes = new Uint8Array(cipherBuffer);
+
+  const token = new Uint8Array(BINARY_HEADER_LENGTH + cipherBytes.length);
+  token.set(packed, 0);
+  token.set(cipherBytes, BINARY_HEADER_LENGTH);
+  return bytesToBase64Url(token);
 }
 
 /**
@@ -492,7 +502,11 @@ export async function decryptExamEnvelope(token, examPin) {
 
     const key = await deriveExamKey(examPin.trim(), saltBytes, ['decrypt']);
     const plainBuffer = await globalThis.crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: ivBytes },
+      {
+        name: 'AES-GCM',
+        iv: ivBytes,
+        ...(envelope.sealedHeader ? { additionalData: envelope.sealedHeader } : {}),
+      },
       key,
       cipherBytes
     );

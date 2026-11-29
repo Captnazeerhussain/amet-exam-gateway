@@ -16,7 +16,7 @@ A zero-install, static HTTPS web proctoring wrapper (`index.html` + `setup.html`
 
 ## Security & Proctoring Layers
 
-- **AES-256-GCM Encrypted Exam Envelope:** Exam URL and webhook URL remain encrypted until the student enters the Exam Access Key.
+- **AES-256-GCM Encrypted Exam Envelope:** Exam URL and webhook URL remain encrypted until the student enters the Exam Access Key. The teacher key, strike limit and modes are sealed to it, so a link with those edited does not open (links made before this seal still open and stay editable). Someone who knows the Exam Access Key can still build a different link of their own.
 - **Environment & Anti-AI Guards:** Blocks `navigator.webdriver` automation, in-app WebViews (`WhatsApp`, `Instagram`, `Claude`, `; wv`), external monitors (`screen.isExtended`), desktop side-panel/split-view squeezes, duplicate tabs (`BroadcastChannel`), and extension DOM injections (`MutationObserver`).
 - **Webcam & Mic Liveness:** Rejects virtual cameras (`OBS`, `ManyCam`, `Snap Camera`, `fake_device`), flags covered lenses and sustained speech spikes, and attaches optional low-res JPEG snapshots to strike/lockout alerts.
 - **3-Layer Click-Through Stealth Overlays:** Chromatic blue-channel candidate watermark (`#stealth-watermark-layer`), AI academic-integrity canary (`#ai-canary-layer`), and sub-pixel Moire shield (`#moire-shield-layer`) protected by a self-healing `MutationObserver`.
