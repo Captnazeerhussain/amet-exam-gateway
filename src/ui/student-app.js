@@ -30,6 +30,9 @@ const TOAST_AUTO_HIDE_MS = 6000;
 const POST_UNLOCK_GRACE_MS = 3000;
 const FULLSCREEN_WARNING_GRACE_MS = 10000;
 const CLAIM_TIMEOUT_MS = 3500;
+// Google limits simultaneous script runs, so ask sparingly.
+const SUBMISSION_POLL_INTERVAL_MS = 15000;
+const SUBMISSION_CHECK_TIMEOUT_MS = 10000;
 // Esc / the browser toolbar can steal focus for a moment when fullscreen is exited.
 // Focus loss longer than this while out of fullscreen is a real WINDOW_BLUR strike.
 const BLUR_GRACE_MS = 2000;
@@ -246,6 +249,8 @@ export function createExamSessionController(deps) {
   let activeRollId = '';
   let activeExamTitle = '';
   let activeSessionId = '';
+  let activeWebhookUrl = '';
+  let isCheckingSubmission = false;
   let strikeEngine = null;
   let telemetryClient = null;
   let cameraOk = true;
@@ -462,6 +467,7 @@ export function createExamSessionController(deps) {
     activeRollId = cleanRoll;
     activeExamTitle = decrypted.title;
     activeSessionId = sessionId;
+    activeWebhookUrl = decrypted.webhookUrl || '';
     cameraOk = true;
     micSpikes = 0;
     consecutiveBlackFrames = 0;
@@ -931,6 +937,43 @@ export function createExamSessionController(deps) {
   }
 
   /**
+   * Ask the exam's Google script whether the current candidate has submitted the form.
+   * Anything other than a clear yes for this same session means the exam carries on.
+   * @returns {Promise<boolean>}
+   */
+  async function checkSubmission() {
+    const fetchFn =
+      deps.fetchFn ||
+      (typeof globalThis.fetch === 'function' ? (u, i) => globalThis.fetch(u, i) : null);
+    if (!fetchFn || !activeWebhookUrl || !activeSessionId || isSubmitted || isCheckingSubmission) {
+      return false;
+    }
+    const sessionId = activeSessionId;
+    const abort = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = abort ? setTimeout(() => abort.abort(), SUBMISSION_CHECK_TIMEOUT_MS) : null;
+    isCheckingSubmission = true;
+    try {
+      const url = new URL(activeWebhookUrl);
+      url.searchParams.set('action', 'status');
+      url.searchParams.set('rollId', activeRollId);
+      url.searchParams.set('sessionId', sessionId);
+      const res = await fetchFn(url.toString(), { method: 'GET', signal: abort?.signal });
+      if (!res?.ok) {
+        return false;
+      }
+      const data = await res.json();
+      return data?.submitted === true && sessionId === activeSessionId && !isSubmitted;
+    } catch {
+      return false;
+    } finally {
+      isCheckingSubmission = false;
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  /**
    * @param {string} teacherPin
    * @returns {Promise<boolean>}
    */
@@ -997,6 +1040,7 @@ export function createExamSessionController(deps) {
     activeRollId = '';
     activeExamTitle = '';
     activeSessionId = '';
+    activeWebhookUrl = '';
     strikeEngine = null;
     telemetryClient = null;
     cameraOk = true;
@@ -1025,6 +1069,7 @@ export function createExamSessionController(deps) {
     verifyTeacherPin,
     selectViewScore,
     markSubmitted,
+    checkSubmission,
     isSubmittedOrViewingScore,
     clearBrowserForReExam,
     getRefreshWatermark,
@@ -1145,6 +1190,9 @@ export function initStudentPage(
   const confirmViewScoreBtn = doc.getElementById('confirm-view-score-btn');
   const cancelViewScoreBtn = doc.getElementById('cancel-view-score-btn');
   const submittedView = doc.getElementById('submitted-view');
+  const recordedView = doc.getElementById('recorded-view');
+  const recordedHeading = doc.getElementById('recorded-heading');
+  const recordedReexamBtn = doc.getElementById('recorded-reexam-btn');
   const submittedCandidateInfo = doc.getElementById('submitted-candidate-info');
   const scoreOnlyNotice = doc.getElementById('score-only-notice');
   const scoreIframe = doc.getElementById('score-iframe');
@@ -1154,7 +1202,7 @@ export function initStudentPage(
   const examElapsedTimer = doc.getElementById('exam-elapsed-timer');
 
   function showOnlyView(viewToShow) {
-    for (const view of [missingView, blockedView, startGate, examStage, submittedView]) {
+    for (const view of [missingView, blockedView, startGate, examStage, submittedView, recordedView]) {
       if (view) {
         view.hidden = view !== viewToShow;
       }
@@ -1381,6 +1429,17 @@ export function initStudentPage(
       }
     }
     showOnlyView(submittedView);
+  }
+
+  /** The form was submitted: close the exam and show only the confirmation. */
+  function enterRecordedView() {
+    controller.markSubmitted();
+    stopAllProctoringAndDisposeForm();
+    if (viewScoreTeacherPinInput) {
+      viewScoreTeacherPinInput.value = '';
+    }
+    showOnlyView(recordedView);
+    recordedHeading?.focus?.();
   }
 
   const scheduleInterval = (fn, ms) =>
@@ -2183,6 +2242,12 @@ export function initStudentPage(
       void controller.sendHeartbeat(new Date().toISOString());
     }, HEARTBEAT_INTERVAL_MS);
 
+    scheduleInterval(async () => {
+      if (isExamActive && (await controller.checkSubmission()) && isExamActive) {
+        enterRecordedView();
+      }
+    }, SUBMISSION_POLL_INTERVAL_MS);
+
     doc.addEventListener?.('visibilitychange', () => {
       // Browsers release the screen wake lock whenever the page is hidden; take it back.
       if (isExamActive && (doc.visibilityState || 'visible') === 'visible') {
@@ -2707,7 +2772,9 @@ export function initStudentPage(
 
     cameraBackBtn?.addEventListener('click', () => showStep(1));
     rulesBackBtn?.addEventListener('click', () => showStep(2));
-    submittedReexamBtn?.addEventListener('click', () => showStep(1));
+    for (const button of [submittedReexamBtn, recordedReexamBtn]) {
+      button?.addEventListener('click', () => showStep(1));
+    }
 
     if (teacherResetBtn) {
       teacherResetBtn.addEventListener('click', async () => {
@@ -2762,8 +2829,8 @@ export function initStudentPage(
     }
   }
 
-  if (submittedReexamBtn) {
-    submittedReexamBtn.addEventListener('click', () => {
+  for (const button of [submittedReexamBtn, recordedReexamBtn]) {
+    button?.addEventListener('click', () => {
       isExamActive = false;
       showOnlyView(startGate);
       if (teacherResetPanel) {

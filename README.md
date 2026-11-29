@@ -9,6 +9,7 @@ A zero-install, static HTTPS web proctoring wrapper (`index.html` + `setup.html`
    - Open your Google Form's **Responses -> View in Sheets** spreadsheet -> **Extensions -> Apps Script**.
    - Paste the script from `apps-script/Code.gs` (or click **Copy Apps Script** in `setup.html`).
    - Run `authorizeEmailAlerts()` once in the Apps Script editor to grant `MailApp` permission, then **Deploy -> New deployment -> Web app** (*Who has access: Anyone*) and paste the Web App URL into `setup.html`.
+   - To close the exam automatically after submission, also run `installSubmitTrigger()` once before deploying. The form needs a question named like **REG Number** or **Roll No**. If the web app already exists, publish a **New version** under **Deploy -> Manage deployments**.
 3. **Generate & Share Encrypted Exam Link:**
    - Enter your Exam Title, full `https://docs.google.com/forms/d/e/.../viewform` URL, Exam Access Key (announced at exam start), Teacher Unlock Key, Max Strikes, Violation Mode, and Allowed Devices.
    - Share the generated `index.html?exam=...` link with students. Use the **Forensic Stealth Watermark Decoder** in `setup.html` to amplify leaked screenshots if needed.
@@ -20,7 +21,8 @@ A zero-install, static HTTPS web proctoring wrapper (`index.html` + `setup.html`
 - **Webcam & Mic Liveness:** Rejects virtual cameras (`OBS`, `ManyCam`, `Snap Camera`, `fake_device`), flags covered lenses and sustained speech spikes, and attaches optional low-res JPEG snapshots to strike/lockout alerts.
 - **3-Layer Click-Through Stealth Overlays:** Chromatic blue-channel candidate watermark (`#stealth-watermark-layer`), AI academic-integrity canary (`#ai-canary-layer`), and sub-pixel Moire shield (`#moire-shield-layer`) protected by a self-healing `MutationObserver`.
 - **Student Login (Class List):** Paste your class list (Roll Number + Name, one per line, straight from Excel/Sheets) into `setup.html`. Only listed name + roll number pairs can start the exam; capitals, extra spaces and dots are ignored. Names are stored only as salted hashes inside the encrypted link. Leave it empty to allow anyone.
-- **Single-Use Claims & Invigilator Resume:** Each roll number is claimed once per exam (`Proctor_Claims` sheet). After a crash, reload, or device change, the invigilator types the Teacher Unlock Key into **Invigilator Resume Key** to re-admit the candidate (logged as `RESUME`). To free a roll number manually, delete its rows from `Proctor_Claims` and `Proctor_Summary`.
+- **Single-Use Claims & Invigilator Resume:** Each roll number is claimed once per exam (`Proctor_Claims` sheet). After a crash, reload, or device change, the invigilator types the Teacher Unlock Key into **Invigilator Resume Key** to re-admit the candidate (logged as `RESUME`). To free a roll number manually, delete its rows from `Proctor_Submissions`, `Proctor_Claims`, `Proctor_Summary` and `Proctor_Events`.
+- **Close on Submission:** While an exam runs, the page asks the Apps Script every 15 seconds whether that roll number has submitted. On a yes it stops monitoring and shows only "Your response has been recorded". If the check cannot connect, use **View Score** with the Teacher Unlock Key.
 - **Answer-Preserving Lockout:** Hard lockout hides `#exam-iframe` strictly via CSS (`visibility: hidden; pointer-events: none`) so student answers inside Google Forms survive Teacher Unlock.
 
 ## Running Tests

@@ -602,6 +602,13 @@ summary:focus-visible,
   margin-bottom: 0;
 }
 
+#recorded-heading {
+  margin: 0.5rem 0 1.25rem;
+  font-size: 1.5rem;
+  line-height: 1.35;
+  text-align: center;
+}
+
 .step-card #teacher-reset-panel {
   margin-top: 1rem;
 }
