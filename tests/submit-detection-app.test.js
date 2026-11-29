@@ -63,14 +63,19 @@ async function openExam(t, { status = () => reply({ ok: true, submitted: false }
 
 const submitted = () => reply({ ok: true, submitted: true });
 
-test('the recorded screen says only that the response is recorded', () => {
+test('the recorded screen shows recorded and viva notification without score or iframe', () => {
   const view = indexHtml().match(/<main id="recorded-view"[\s\S]*?<\/main>/)?.[0] || '';
   assert.match(view, /Your response has been recorded/);
-  assert.doesNotMatch(view, /<iframe|score|<p[\s>]/i);
+  assert.match(view, /Thank you\. YOU WILL BE NOTIFIED FOR VIVA/);
+  assert.doesNotMatch(view, /<iframe|score/i);
 });
 
-test('a reported submission closes the form, stops the camera and shows the message', async (t) => {
+test('a reported submission closes the form, stops the camera, attempts window.close and shows the message', async (t) => {
   const exam = await openExam(t, { status: submitted });
+  let closed = false;
+  exam.page.win.close = () => {
+    closed = true;
+  };
   await begin(exam.page);
   assert.equal(exam.page.el('exam-stage').hidden, false);
   await exam.poll();
@@ -80,6 +85,7 @@ test('a reported submission closes the form, stops the camera and shows the mess
   assert.equal(exam.page.el('submitted-view').hidden, true);
   assert.equal(exam.page.el('exam-iframe').src, 'about:blank');
   assert.equal(exam.streams[0].video.stopped, true);
+  assert.equal(closed, true);
   assert.equal(exam.statusCalls[0].searchParams.get('rollId'), 'R-01');
   assert.ok(exam.statusCalls[0].searchParams.get('sessionId'));
   const event = exam.events.find((e) => e.eventType === 'SUBMITTED');

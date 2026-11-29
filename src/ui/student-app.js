@@ -1665,6 +1665,11 @@ export function initStudentPage(
     }
     showOnlyView(recordedView);
     recordedHeading?.focus?.();
+    try {
+      win?.close?.();
+    } catch {
+      // Ignore browser blocks on closing windows not opened by script.
+    }
   }
 
   const scheduleInterval = (fn, ms) =>
