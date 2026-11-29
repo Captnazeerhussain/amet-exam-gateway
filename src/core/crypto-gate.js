@@ -12,6 +12,12 @@ const BINARY_HEADER_LENGTH = 4 + SALT_BYTE_LENGTH + IV_BYTE_LENGTH + SALT_BYTE_L
 const VALID_LOCK_MODES = new Set(['hard-lock', 'warn-only']);
 const VALID_DEVICE_POLICIES = new Set(['all-devices', 'phones-only']);
 const MIN_UNLOCK_KEY_LENGTH = 8;
+// Sealed header flag bits (byte 1), authenticated as AES-GCM additional data.
+const FLAG_WARN_ONLY = 1;
+const FLAG_PHONES_ONLY = 2;
+// Set only when the paper's Google Form itself demands a Google sign-in. An embedded form can
+// never reuse a top-level sign-in, so this has to travel in the link for the student page to warn.
+const FLAG_REQUIRES_GOOGLE_SIGNIN = 4;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -174,8 +180,9 @@ function parseRawEnvelope(token) {
       ivBytes,
       cipherBytes,
       maxStrikes,
-      lockMode: (flags & 1) === 1 ? 'warn-only' : 'hard-lock',
-      devicePolicy: (flags & 2) === 2 ? 'phones-only' : 'all-devices',
+      lockMode: (flags & FLAG_WARN_ONLY) === FLAG_WARN_ONLY ? 'warn-only' : 'hard-lock',
+      devicePolicy: (flags & FLAG_PHONES_ONLY) === FLAG_PHONES_ONLY ? 'phones-only' : 'all-devices',
+      requiresSignIn: (flags & FLAG_REQUIRES_GOOGLE_SIGNIN) === FLAG_REQUIRES_GOOGLE_SIGNIN,
       unlockSalt: bytesToHex(unlockSaltBytes),
       unlockHash: bytesToHex(unlockHashBytes),
     };
@@ -344,7 +351,8 @@ export async function verifyPin(pin, saltHex, expectedHashHex) {
  *   unlockPin: string,
  *   maxStrikes: number,
  *   lockMode: 'hard-lock' | 'warn-only',
- *   devicePolicy: 'all-devices' | 'phones-only'
+ *   devicePolicy: 'all-devices' | 'phones-only',
+ *   requiresSignIn?: boolean
  * }} config
  * @returns {Promise<string>}
  */
@@ -373,6 +381,9 @@ export async function createExamEnvelope(config) {
   }
   if (!VALID_DEVICE_POLICIES.has(config.devicePolicy)) {
     throw new Error('Invalid devicePolicy');
+  }
+  if (config.requiresSignIn !== undefined && typeof config.requiresSignIn !== 'boolean') {
+    throw new Error('requiresSignIn must be a boolean');
   }
   if (config.webhookUrl !== undefined && typeof config.webhookUrl !== 'string') {
     throw new Error('webhookUrl must be a string');
@@ -418,7 +429,9 @@ export async function createExamEnvelope(config) {
   const packed = new Uint8Array(BINARY_HEADER_LENGTH);
   packed[0] = ENVELOPE_VERSION_SEALED;
   packed[1] =
-    (config.lockMode === 'warn-only' ? 1 : 0) | (config.devicePolicy === 'phones-only' ? 2 : 0);
+    (config.lockMode === 'warn-only' ? FLAG_WARN_ONLY : 0) |
+    (config.devicePolicy === 'phones-only' ? FLAG_PHONES_ONLY : 0) |
+    (config.requiresSignIn === true ? FLAG_REQUIRES_GOOGLE_SIGNIN : 0);
   packed[2] = (config.maxStrikes >> 8) & 0xff;
   packed[3] = config.maxStrikes & 0xff;
 
@@ -453,6 +466,7 @@ export async function createExamEnvelope(config) {
  *   maxStrikes: number,
  *   lockMode: 'hard-lock' | 'warn-only',
  *   devicePolicy: 'all-devices' | 'phones-only',
+ *   requiresSignIn: boolean,
  *   unlockSalt: string,
  *   unlockHash: string
  * }}
@@ -464,6 +478,8 @@ export function parseEnvelopeMetadata(token) {
     maxStrikes: envelope.maxStrikes,
     lockMode: envelope.lockMode,
     devicePolicy: envelope.devicePolicy,
+    // Links made before this flag existed carry no sign-in step.
+    requiresSignIn: envelope.requiresSignIn === true,
     unlockSalt: envelope.unlockSalt.toLowerCase(),
     unlockHash: envelope.unlockHash.toLowerCase(),
   };
@@ -481,6 +497,7 @@ export function parseEnvelopeMetadata(token) {
  *   maxStrikes: number,
  *   lockMode: 'hard-lock' | 'warn-only',
  *   devicePolicy: 'all-devices' | 'phones-only',
+ *   requiresSignIn: boolean,
  *   unlockSalt: string,
  *   unlockHash: string
  * }>}
@@ -543,6 +560,7 @@ export async function decryptExamEnvelope(token, examPin) {
       maxStrikes: envelope.maxStrikes,
       lockMode: envelope.lockMode,
       devicePolicy: envelope.devicePolicy,
+      requiresSignIn: envelope.requiresSignIn === true,
       unlockSalt: envelope.unlockSalt.toLowerCase(),
       unlockHash: envelope.unlockHash.toLowerCase(),
     };

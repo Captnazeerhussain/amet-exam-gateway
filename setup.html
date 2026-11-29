@@ -72,7 +72,7 @@
             <ul class="form-checklist">
               <li>Responders: Anyone with the link.</li>
               <li>Editors: Restricted.</li>
-              <li>No sign-in settings: Limit to 1 response, Verified email, Restrict to organization all off.</li>
+              <li>No sign-in settings: <em>Limit to 1 response</em>, <em>Verified email</em> and <em>Restrict to organization</em> all off. A student signs in to Google in their own tab, but the paper runs inside an embedded frame that can never reuse that sign-in, so a form that demands one asks the candidate to sign in again and cannot be answered.</li>
               <li>No file-upload questions.</li>
             </ul>
           </div>
@@ -125,6 +125,20 @@
               <option value="all-devices" selected>Phones + Laptops (All Devices)</option>
               <option value="phones-only">Phones Only — Blocks All Desktop Browsers &amp; Extensions</option>
             </select>
+          </div>
+
+          <div class="field-group">
+            <label class="confirm-check-row" for="require-google-signin">
+              <input id="require-google-signin" name="requiresSignIn" type="checkbox" />
+              <span>This paper requires students to sign in to Google</span>
+            </label>
+            <span class="field-hint">
+              Leave this off. Students sign in to Google in their own tab, but the paper runs inside an
+              embedded frame that can never reuse that sign-in, and Google&rsquo;s sign-in page refuses to
+              load inside a frame. A paper that demands sign-in asks every candidate to sign in again, and
+              cannot be answered at all on iPhone, iPad or Firefox. Leave the Google Forms sign-in settings
+              off and let the class list identify students.
+            </span>
           </div>
 
           <div class="field-group">

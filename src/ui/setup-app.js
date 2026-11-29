@@ -64,6 +64,17 @@ function ensureSheet_(ss, name, headers) {
 const STRIKE_ALERT_THROTTLE_SEC_ = 60;
 const LOCKOUT_ALERT_THROTTLE_SEC_ = 600;
 const MAX_ALERT_EMAILS_PER_HOUR_ = 60;
+// Informational rows: logged to the sheets, never e-mailed and never promoted to LatestReason.
+// GOOGLE_SIGNIN marks an exempt Google sign-in pause, so it must not look like a violation.
+const INFORMATIONAL_EVENTS_ = ['HEARTBEAT', 'GOOGLE_SIGNIN'];
+
+/**
+ * @param {string} rawEventType unsanitized event type from the payload
+ * @return {boolean} true when the event is informational rather than a violation
+ */
+function isInformationalEvent_(rawEventType) {
+  return INFORMATIONAL_EVENTS_.indexOf(String(rawEventType || '')) !== -1;
+}
 
 /**
  * Enforce a global hourly e-mail budget so forged webhook traffic cannot exhaust
@@ -519,7 +530,7 @@ function doPost(e) {
         rawEventType === 'HEARTBEAT' ? 1 : 0,
         strikes,
         lockedOut,
-        reason || eventType,
+        reason || (isInformationalEvent_(rawEventType) ? '' : eventType),
         sessionId,
       ]);
     } else {
@@ -540,7 +551,7 @@ function doPost(e) {
       let latestReason = sanitizeSheetText_(String(existing[9] || ''));
       if (reason) {
         latestReason = reason;
-      } else if (eventType && rawEventType !== 'HEARTBEAT') {
+      } else if (eventType && !isInformationalEvent_(rawEventType)) {
         latestReason = eventType;
       }
 
@@ -634,6 +645,7 @@ function describeRosterProblem(errors) {
  *   maxStrikes: number,
  *   lockMode: 'hard-lock' | 'warn-only',
  *   devicePolicy: 'all-devices' | 'phones-only',
+ *   requiresSignIn?: boolean,
  *   rosterText?: string
  * }} config
  * @returns {Promise<{ examUrl: string, token: string, rosterCount: number }>}
@@ -717,6 +729,7 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
   const lockModeSelect = doc.getElementById('lock-mode');
   const devicePolicySelect = doc.getElementById('device-policy');
   const webhookInput = doc.getElementById('webhook-url');
+  const requireSignInInput = doc.getElementById('require-google-signin');
   const rosterInput = doc.getElementById('roster-input');
   const rosterStatus = doc.getElementById('roster-status');
   const rosterSummary = doc.getElementById('roster-summary');
@@ -834,10 +847,12 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
   ];
   // The values the page opened with, so a new exam starts from the same place.
   const startValues = allFields.map((input) => input?.value ?? '');
+  const startRequireSignIn = requireSignInInput?.checked === true;
   for (const input of allFields) {
     input?.addEventListener('input', hideLink);
     input?.addEventListener('change', hideLink);
   }
+  requireSignInInput?.addEventListener('change', hideLink);
   function findPaperProblem() {
     if (!(titleInput?.value || '').trim()) {
       return 'Exam title is required';
@@ -871,6 +886,9 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
       `Mode: ${lockModeSelect?.value === 'warn-only' ? 'Warn only' : 'Hard lock'}`,
       `Devices: ${devicePolicySelect?.value === 'phones-only' ? 'Phones only' : 'Phones and laptops'}`,
       (webhookInput?.value || '').trim() ? 'Live logging: on' : 'Live logging: off',
+      requireSignInInput?.checked === true
+        ? 'Google sign-in: required by the paper (not recommended — embedded forms cannot reuse it)'
+        : 'Google sign-in: not required by the paper',
     ].join('\n');
   }
 
@@ -898,6 +916,7 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
         maxStrikes: maxStrikesRaw,
         lockMode: lockModeSelect?.value || 'hard-lock',
         devicePolicy: devicePolicySelect?.value || 'all-devices',
+        requiresSignIn: requireSignInInput?.checked === true,
         rosterText: rosterInput?.value || '',
       });
       if (startedAt !== revision) {
@@ -976,6 +995,9 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
         input.value = startValues[i];
       }
     });
+    if (requireSignInInput) {
+      requireSignInInput.checked = startRequireSignIn;
+    }
     hideLink();
     for (const box of [paperError, errorBanner]) {
       showError(box, '');

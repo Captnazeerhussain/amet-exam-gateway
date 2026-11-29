@@ -19,7 +19,6 @@ async function begin(page, roll = 'R-01') {
   await page.submit();
   await page.submit();
   await page.submit();
-  page.el('google-signin-checkbox').checked = true;
   page.el('confirm-environment-checkbox').checked = true;
   await page.submit();
   await tick(20);

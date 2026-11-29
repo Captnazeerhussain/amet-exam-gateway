@@ -163,16 +163,17 @@
               Camera, microphone and fullscreen are monitored throughout the exam.
             </div>
 
-            <div class="signin-block">
-              <p><strong>Sign in to Google first.</strong> Use a normal browser window, not Incognito or Guest. Come back to this tab afterwards.</p>
+            <div id="signin-block" class="signin-block" hidden>
+              <div id="signin-blocked-notice" class="alert-banner alert-error" role="alert" hidden></div>
+              <p><strong>Sign in to Google first.</strong> Use a normal browser window, not Incognito or Guest. Come back to this tab afterwards. If Google asks again during the exam, press <strong>Sign in to Google</strong> at the top of the screen: that pause is time-boxed, logged for your invigilator, and never counted as malpractice.</p>
               <a
                 id="google-signin-link"
                 class="btn btn-secondary btn-block"
-                href="https://accounts.google.com/ServiceLogin?continue=https://myaccount.google.com/"
+                href="https://accounts.google.com/ServiceLogin?continue=https://docs.google.com/"
                 target="_blank"
                 rel="noopener noreferrer"
               >Sign in to Google (opens a new tab)</a>
-              <label class="confirm-check-row" for="google-signin-checkbox">
+              <label id="google-signin-check-row" class="confirm-check-row" for="google-signin-checkbox">
                 <input id="google-signin-checkbox" type="checkbox" required disabled />
                 <span>I have signed in to Google in this browser.</span>
               </label>
@@ -223,6 +224,12 @@
             >Sign out of Google</a>
             before the next student.
           </p>
+          <p class="field-hint">
+            Candidate stuck on a Google sign-in screen? The paper&rsquo;s Google Form still has
+            <em>Limit to 1 response</em>, <em>Verified email</em> or <em>Restrict to organization</em>
+            switched on. An embedded form can never reuse a sign-in, so turn those off in Google Forms
+            and re-admit the candidate with the Teacher Unlock Key.
+          </p>
         </details>
       </section>
     </main>
@@ -241,6 +248,9 @@
           <span id="strike-pill" class="strike-pill">Strikes: 0 / 3</span>
           <button type="button" id="reenter-fullscreen-btn" class="btn btn-topbar-fs btn-sm" hidden>
             Re-enter Fullscreen
+          </button>
+          <button type="button" id="google-signin-exam-btn" class="btn btn-topbar-signin btn-sm" hidden>
+            Sign in to Google
           </button>
           <span class="live-proctored-pill">
             <span class="live-pulse-dot" aria-hidden="true"></span>
@@ -276,6 +286,11 @@
           </div>
         </div>
       </aside>
+
+      <div id="signin-grace-banner" class="signin-grace-banner" role="status" hidden>
+        <span id="signin-grace-text">Google sign-in pause: monitoring is not counting anything.</span>
+        <button type="button" id="signin-grace-back-btn" class="btn btn-secondary btn-sm">I am back</button>
+      </div>
 
       <div id="malpractice-toast" class="malpractice-toast" role="alert" hidden></div>
 

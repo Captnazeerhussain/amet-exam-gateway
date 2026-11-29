@@ -98,6 +98,7 @@ test('createExamEnvelope hides secrets in base64url envelope, exposes metadata, 
   assert.equal(meta.maxStrikes, 3);
   assert.equal(meta.lockMode, 'hard-lock');
   assert.equal(meta.devicePolicy, 'phones-only');
+  assert.equal(meta.requiresSignIn, false);
   assert.equal(await verifyPin('TCH-998877', meta.unlockSalt, meta.unlockHash), true);
   assert.equal(await verifyPin('111111', meta.unlockSalt, meta.unlockHash), false);
 
@@ -110,9 +111,38 @@ test('createExamEnvelope hides secrets in base64url envelope, exposes metadata, 
     maxStrikes: 3,
     lockMode: 'hard-lock',
     devicePolicy: 'phones-only',
+    requiresSignIn: false,
     unlockSalt: meta.unlockSalt,
     unlockHash: meta.unlockHash,
   });
+});
+
+test('requiresSignIn rides in the sealed header as metadata and survives a decimal round trip', async () => {
+  const baseConfig = {
+    title: 'Sign-in paper',
+    formUrl: 'https://docs.google.com/forms/d/1SignIn/viewform',
+    examPin: ' 123456 ',
+    unlockPin: ' TCH-998877 ',
+    maxStrikes: 2,
+    lockMode: 'warn-only',
+    devicePolicy: 'all-devices',
+  };
+
+  const flagged = await createExamEnvelope({ ...baseConfig, requiresSignIn: true });
+  const flaggedMeta = parseEnvelopeMetadata(flagged);
+  assert.equal(flaggedMeta.requiresSignIn, true);
+  assert.equal(flaggedMeta.lockMode, 'warn-only');
+  assert.equal(flaggedMeta.devicePolicy, 'all-devices');
+  assert.equal((await decryptExamEnvelope(flagged, '123456')).requiresSignIn, true);
+
+  const clear = await createExamEnvelope({ ...baseConfig, requiresSignIn: false });
+  assert.equal(parseEnvelopeMetadata(clear).requiresSignIn, false);
+  assert.equal((await decryptExamEnvelope(clear, '123456')).requiresSignIn, false);
+
+  await assert.rejects(
+    createExamEnvelope({ ...baseConfig, requiresSignIn: 'yes' }),
+    /requiresSignIn must be a boolean/
+  );
 });
 
 test('decryptExamEnvelope throws INVALID_EXAM_PIN on wrong PIN, tampered ciphertext, or malformed token', async () => {

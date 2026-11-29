@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 import { initSetupPage } from '../src/ui/setup-app.js';
+import { parseEnvelopeMetadata } from '../src/core/crypto-gate.js';
 
 const html = fs.readFileSync(new URL('../setup.html', import.meta.url), 'utf8');
 const FORM_URL = 'https://docs.google.com/forms/d/e/1FAIpQLScSetup/viewform';
@@ -301,4 +302,37 @@ test('New exam button sits on the last step', () => {
   const start = html.indexOf('<section id="setup-step-link"');
   const link = html.slice(start, html.indexOf('</section>', start));
   assert.match(link, /id="new-exam-btn"/);
+});
+
+test('the sign-in option is off by default and only a ticked box puts it in the link', async () => {
+  const plain = openSetupPage();
+  assert.equal(plain.el('require-google-signin').checked, undefined);
+  await plain.toLink();
+  assert.match(plain.el('setup-summary').textContent, /Google sign-in: not required by the paper/);
+  await plain.submit();
+  const plainToken = new URL(plain.el('student-link-output').value).searchParams.get('exam');
+  assert.equal(parseEnvelopeMetadata(plainToken).requiresSignIn, false);
+
+  const flagged = openSetupPage();
+  await flagged.toLink();
+  flagged.el('require-google-signin').checked = true;
+  await flagged.submit();
+  await flagged.submit();
+  assert.match(flagged.el('setup-summary').textContent, /Google sign-in: required by the paper/);
+  const flaggedToken = new URL(flagged.el('student-link-output').value).searchParams.get('exam');
+  assert.equal(parseEnvelopeMetadata(flaggedToken).requiresSignIn, true);
+});
+
+test('New exam clears the sign-in option and the option hides a stale link on change', async () => {
+  const page = openSetupPage();
+  await page.toLink();
+  page.el('require-google-signin').checked = true;
+  await page.el('require-google-signin').dispatch('change');
+  assert.equal(page.el('result-panel').hidden, true);
+
+  await page.submit();
+  assert.equal(page.el('result-panel').hidden, false);
+  await page.click('new-exam-btn');
+  assert.equal(page.step(), 1);
+  assert.equal(page.el('require-google-signin').checked, false);
 });
