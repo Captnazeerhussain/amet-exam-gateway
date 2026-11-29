@@ -140,14 +140,17 @@
           </div>
 
           <details class="setup-guide">
-            <summary>1-Minute Google Sheet Audit &amp; Gmail Alert Setup (4 Steps)</summary>
+            <summary>1-Minute Google Sheet Audit &amp; Gmail Alert Setup (5 Steps)</summary>
             <ol class="guide-steps">
               <li>Open your Google Form&rsquo;s <strong>Responses &rarr; View in Sheets</strong> spreadsheet.</li>
               <li>Click <strong>Extensions &rarr; Apps Script</strong> and replace the editor code with the script below.</li>
               <li>
                 <strong>Important for Email Alerts:</strong> Select <code>authorizeEmailAlerts()</code> in the Apps Script toolbar and click <strong>Run</strong> once to grant <code>MailApp</code> permission (required so background <code>doPost</code> webhooks can email you on strikes/lockouts).
               </li>
-              <li>Click <strong>Deploy &rarr; New deployment &rarr; Web app</strong>, set <em>Who has access</em> to <strong>Anyone</strong>, deploy, and paste the Web App URL into the logging box above.</li>
+              <li>
+                <strong>To close the exam after submission:</strong> select <code>installSubmitTrigger()</code>, click <strong>Run</strong> once and allow access. The form needs a question named like <strong>REG Number</strong> or <strong>Roll No</strong>.
+              </li>
+              <li>Click <strong>Deploy &rarr; New deployment &rarr; Web app</strong>, set <em>Who has access</em> to <strong>Anyone</strong>, deploy, and paste the Web App URL into the logging box above. After changing the script later, use <strong>Deploy &rarr; Manage deployments</strong> and publish a <strong>New version</strong>.</li>
             </ol>
 
             <div class="code-box-header">

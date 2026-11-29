@@ -211,16 +211,137 @@ function isRollAlreadySubmitted_(ss, rollId, examTitle) {
   return false;
 }
 
+// The whole question title must be a roll-number label, so exam questions that merely
+// mention "roll" or "register" are never read as one.
+const ROLL_QUESTION_RE_ = /^\\s*((your|candidate|student|university)\\s+)?(reg(d|ister|istration)?|roll)\\.?\\s*(number|num|no\\.?|id)\\s*[*:]*\\s*$/i;
+
 /**
+ * Compare roll numbers the way the class list does: ignore case, spaces and - _ / .
+ * @param {*} val
+ * @return {string}
+ */
+function normalizeRoll_(val) {
+  return String(val === undefined || val === null ? '' : val)
+    .normalize('NFKC')
+    .toUpperCase()
+    .replace(/[\\s\\-_\\/.']+/g, '');
+}
+
+/**
+ * Run this once in the Apps Script editor so every form submission is noted and the
+ * exam page can close itself. Running it again changes nothing.
+ */
+function installSubmitTrigger() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  ensureSheet_(ss, 'Proctor_Submissions', ['SubmittedAt', 'RollID']);
+  const installed = ScriptApp.getProjectTriggers().some(function (trigger) {
+    return trigger.getHandlerFunction() === 'onExamFormSubmit';
+  });
+  if (!installed) {
+    ScriptApp.newTrigger('onExamFormSubmit').forSpreadsheet(ss).onFormSubmit().create();
+  }
+  Logger.log('Submission trigger is installed.');
+}
+
+/**
+ * Installable on-form-submit trigger: note which roll number has just submitted.
+ * @param {GoogleAppsScript.Events.SheetsOnFormSubmit} e
+ */
+function onExamFormSubmit(e) {
+  const answers = (e && e.namedValues) || {};
+  const titles = Object.keys(answers).filter(function (title) {
+    return ROLL_QUESTION_RE_.test(title);
+  });
+  let rollId = '';
+  for (let i = 0; i < titles.length && !rollId; i += 1) {
+    rollId = normalizeRoll_([].concat(answers[titles[i]])[0]);
+  }
+  if (!rollId) {
+    Logger.log('No answered roll number question found (for example "REG Number" or "Roll No").');
+    return;
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sheet = ensureSheet_(SpreadsheetApp.getActiveSpreadsheet(), 'Proctor_Submissions', [
+      'SubmittedAt',
+      'RollID',
+    ]);
+    // The leading apostrophe keeps the roll as text, so leading zeros survive.
+    sheet.appendRow([new Date().toISOString(), "'" + rollId]);
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Return true when the roll number submitted the form at or after the given time.
+ * @param {GoogleAppsScript.Spreadsheet.Spreadsheet} ss
+ * @param {string} rollId
+ * @param {number} sinceMs
+ * @return {boolean}
+ */
+function hasSubmissionSince_(ss, rollId, sinceMs) {
+  const sheet = ss.getSheetByName('Proctor_Submissions');
+  const wanted = normalizeRoll_(rollId);
+  if (!wanted || !sheet || sheet.getLastRow() < 2) {
+    return false;
+  }
+  return sheet
+    .getRange(2, 1, sheet.getLastRow() - 1, 2)
+    .getValues()
+    .some(function (row) {
+      return normalizeRoll_(row[1]) === wanted && new Date(row[0]).getTime() >= sinceMs;
+    });
+}
+
+/**
+ * Return true when this session claimed this roll and the form was submitted afterwards.
+ * Both times come from Google's clock.
+ * @param {GoogleAppsScript.Spreadsheet.Spreadsheet} ss
+ * @param {string} rollId
+ * @param {string} sessionId
+ * @return {boolean}
+ */
+function isSessionSubmitted_(ss, rollId, sessionId) {
+  const claims = ss.getSheetByName('Proctor_Claims');
+  const wanted = normalizeRoll_(rollId);
+  if (!wanted || !sessionId || !claims || claims.getLastRow() < 2) {
+    return false;
+  }
+  const rows = claims.getRange(2, 1, claims.getLastRow() - 1, 4).getValues();
+  for (let i = 0; i < rows.length; i += 1) {
+    if (String(rows[i][3]) === sessionId && normalizeRoll_(rows[i][1]) === wanted) {
+      return hasSubmissionSince_(ss, wanted, new Date(rows[i][0]).getTime());
+    }
+  }
+  return false;
+}
+
+/**
+ * GET ?action=status&rollId=...&sessionId=... answers {submitted} and writes nothing.
  * Atomic single-use claim via GET ?action=claim&rollId=...&examTitle=...&sessionId=...[&resume=1]
  * The claim is recorded in Proctor_Claims under the script lock, so two devices racing
  * with the same roll number cannot both be admitted. resume=1 is sent only after the
  * invigilator entered the Teacher Unlock Key on the student device; it is logged as RESUME.
- * To free a roll number manually, delete its rows from Proctor_Claims and Proctor_Summary.
+ * To free a roll number manually, delete its rows from Proctor_Submissions, Proctor_Claims,
+ * Proctor_Summary and Proctor_Events.
  * @param {GoogleAppsScript.Events.DoGet} e
  */
 function doGet(e) {
   const params = (e && e.parameter) || {};
+  if (params.action === 'status') {
+    const submitted = isSessionSubmitted_(
+      SpreadsheetApp.getActiveSpreadsheet(),
+      String(params.rollId || '').trim(),
+      sanitizeSheetText_(String(params.sessionId || '').trim())
+    );
+    return ContentService.createTextOutput(
+      JSON.stringify({ ok: true, submitted: submitted })
+    ).setMimeType(ContentService.MimeType.JSON);
+  }
   if (params.action !== 'claim') {
     return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(
       ContentService.MimeType.JSON
@@ -241,7 +362,7 @@ function doGet(e) {
   lock.waitLock(10000);
   try {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
-    if (isRollAlreadySubmitted_(ss, rollId, examTitle)) {
+    if (isRollAlreadySubmitted_(ss, rollId, examTitle) || hasSubmissionSince_(ss, rollId, 0)) {
       return ContentService.createTextOutput(
         JSON.stringify({ ok: false, allowed: false, reason: 'FORM_ALREADY_SUBMITTED' })
       ).setMimeType(ContentService.MimeType.JSON);

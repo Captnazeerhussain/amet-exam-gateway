@@ -27,6 +27,10 @@ function cleanStr(val, fallback = '') {
   return String(val).trim().slice(0, 300);
 }
 
+function normalizeRoll(val) {
+  return cleanStr(val).normalize('NFKC').toUpperCase().replace(/[\s\-_/.']+/g, '');
+}
+
 const DASHBOARD_HTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -257,6 +261,7 @@ export function createProctorBackendServer() {
   const summaryMap = new Map();
   const alerts = [];
   const claims = [];
+  const submissions = [];
 
   function ingestEvent(raw) {
     const timestamp = cleanStr(raw.timestamp, new Date().toISOString());
@@ -376,16 +381,53 @@ export function createProctorBackendServer() {
       return;
     }
 
+    // Stands in for Google's on-form-submit trigger during local testing.
+    if (req.method === 'POST' && urlPath === '/api/submit') {
+      let body = '';
+      req.on('data', (chunk) => {
+        if (body.length < 10_000) body += chunk;
+      });
+      req.on('end', () => {
+        let rollId = '';
+        try {
+          rollId = normalizeRoll(JSON.parse(body || '{}').rollId);
+        } catch {
+          rollId = '';
+        }
+        if (rollId) {
+          submissions.push({ submittedAt: Date.now(), rollId });
+        }
+        res.writeHead(rollId ? 200 : 400, { ...corsHeaders, 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: Boolean(rollId) }));
+      });
+      return;
+    }
+
     if (req.method === 'GET' && urlPath === '/api/webhook') {
       const fullUrl = new URL(req.url || '/api/webhook', 'http://localhost');
+      if (fullUrl.searchParams.get('action') === 'status') {
+        const wanted = normalizeRoll(fullUrl.searchParams.get('rollId'));
+        const qSession = cleanStr(fullUrl.searchParams.get('sessionId'), '');
+        const claim = claims.find((c) => c.sessionId === qSession && normalizeRoll(c.rollId) === wanted);
+        const submitted = Boolean(
+          qSession &&
+            claim &&
+            submissions.some((s) => s.rollId === wanted && s.submittedAt >= Date.parse(claim.claimedAt))
+        );
+        res.writeHead(200, { ...corsHeaders, 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, submitted }));
+        return;
+      }
       if (fullUrl.searchParams.get('action') === 'claim') {
         const qRoll = cleanStr(fullUrl.searchParams.get('rollId'), '');
         const qTitle = cleanStr(fullUrl.searchParams.get('examTitle'), '');
         const qSession = cleanStr(fullUrl.searchParams.get('sessionId'), '');
         const isResume = fullUrl.searchParams.get('resume') === '1';
-        const alreadySubmitted = events.some(
-          (ev) => ev.rollId === qRoll && ev.examTitle === qTitle && ev.eventType === 'SUBMITTED'
-        );
+        const alreadySubmitted =
+          submissions.some((s) => s.rollId === normalizeRoll(qRoll)) ||
+          events.some(
+            (ev) => ev.rollId === qRoll && ev.examTitle === qTitle && ev.eventType === 'SUBMITTED'
+          );
         const alreadyExists =
           !isResume &&
           (claims.some((c) => c.rollId === qRoll && c.examTitle === qTitle) ||
