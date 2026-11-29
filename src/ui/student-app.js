@@ -32,6 +32,8 @@ const FULLSCREEN_WARNING_GRACE_MS = 10000;
 const CLAIM_TIMEOUT_MS = 3500;
 // Google limits simultaneous script runs, so ask sparingly.
 const SUBMISSION_POLL_INTERVAL_MS = 15000;
+// Extra checks after the form changes page, so a submission is noticed in seconds.
+const FORM_CHANGE_CHECK_DELAYS_MS = [2000, 6000, 11000];
 const SUBMISSION_CHECK_TIMEOUT_MS = 10000;
 // Esc / the browser toolbar can steal focus for a moment when fullscreen is exited.
 // Focus loss longer than this while out of fullscreen is a real WINDOW_BLUR strike.
@@ -268,6 +270,10 @@ export function createExamSessionController(deps) {
     if (!strikeEngine || !telemetryClient) {
       throw new Error('EXAM_NOT_STARTED');
     }
+  }
+
+  function recordedKey() {
+    return `proctor_recorded_${meta.unlockHash.slice(0, 16)}`;
   }
 
   async function safeEnqueue(eventType, details, nowIso) {
@@ -909,6 +915,9 @@ export function createExamSessionController(deps) {
     }
     const submittedLookupKey = `proctor_submitted_${activeRollId}_${meta.unlockHash.slice(0, 16)}`;
     safeStorageSet(sessionStore, submittedLookupKey, nowIso);
+    if (!viewingScore) {
+      safeStorageSet(sessionStore, recordedKey(), nowIso);
+    }
     fullscreenLostAtMs = null;
     blurStartedAtMs = null;
     unlockGraceUntil = null;
@@ -982,6 +991,11 @@ export function createExamSessionController(deps) {
     return Boolean(cleanPin) && verifyPin(cleanPin, meta.unlockSalt, meta.unlockHash);
   }
 
+  /** True once this browser has seen this exam link's form submitted, until a teacher reset. */
+  function hasRecordedSubmission() {
+    return Boolean(safeStorageGet(sessionStore, recordedKey()));
+  }
+
   function selectViewScore({ nowIso = new Date().toISOString() } = {}) {
     return markSubmitted({ reason: 'VIEW_SCORE_SELECTED', nowIso, viewingScore: true });
   }
@@ -1031,6 +1045,7 @@ export function createExamSessionController(deps) {
       telemetryStore.removeItem?.(`proctor_queue_${activeSessionId}`);
     }
     sessionStore.removeItem?.(`proctor_used_${hashPrefix}`);
+    sessionStore.removeItem?.(recordedKey());
     sessionStore.clearProctorKeys?.();
     if (telemetryStore !== sessionStore) {
       telemetryStore.clearProctorKeys?.();
@@ -1070,6 +1085,7 @@ export function createExamSessionController(deps) {
     selectViewScore,
     markSubmitted,
     checkSubmission,
+    hasRecordedSubmission,
     isSubmittedOrViewingScore,
     clearBrowserForReExam,
     getRefreshWatermark,
@@ -1323,6 +1339,34 @@ export function initStudentPage(
   let activeCandidateDisplay = '';
   let activeTitleDisplay = '';
   const tabInstanceId = generateSessionId();
+  // Everything the running exam switched on, so that closing it can switch it all off.
+  let examCleanups = [];
+  // Bumped when an exam closes, so late camera or wake lock grants are handed straight back.
+  let examRun = 0;
+  let formLoadCount = 0;
+  let quickCheckTimers = [];
+
+  function cancelQuickChecks() {
+    for (const id of quickCheckTimers.splice(0)) {
+      if (typeof win?.clearTimeout === 'function') {
+        win.clearTimeout(id);
+      } else {
+        clearTimeout(id);
+      }
+    }
+  }
+
+  function scheduleExamInterval(fn, ms) {
+    const id = scheduleInterval(fn, ms);
+    examCleanups.push(() =>
+      typeof win?.clearInterval === 'function' ? win.clearInterval(id) : clearInterval(id)
+    );
+  }
+
+  function listenDuringExam(target, type, fn) {
+    target?.addEventListener?.(type, fn);
+    examCleanups.push(() => target?.removeEventListener?.(type, fn));
+  }
 
   function isValidGoogleScoreUrl(rawUrl) {
     if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
@@ -1342,6 +1386,30 @@ export function initStudentPage(
 
   function stopAllProctoringAndDisposeForm() {
     isExamActive = false;
+    examRun += 1;
+    for (const cleanup of examCleanups.splice(0)) {
+      try {
+        cleanup();
+      } catch {
+        // One failed cleanup must not leave the others running.
+      }
+    }
+    cancelQuickChecks();
+    try {
+      sharedAudioSource?.disconnect?.();
+      // Suspended rather than closed: the next exam in this tab reuses it.
+      sharedAudioContext?.suspend?.()?.catch?.(() => {});
+    } catch {
+      // Ignore audio shutdown errors.
+    }
+    sharedAudioSource = null;
+    audioRmsSum = 0;
+    audioRmsCount = 0;
+    try {
+      win?.speechSynthesis?.cancel?.();
+    } catch {
+      // Ignore speechSynthesis failures on unsupported devices.
+    }
     if (toastTimerId) {
       clearTimeout(toastTimerId);
       toastTimerId = null;
@@ -1444,6 +1512,33 @@ export function initStudentPage(
 
   const scheduleInterval = (fn, ms) =>
     typeof win?.setInterval === 'function' ? win.setInterval(fn, ms) : setInterval(fn, ms);
+
+  const scheduleTimeout = (fn, ms) =>
+    typeof win?.setTimeout === 'function' ? win.setTimeout(fn, ms) : setTimeout(fn, ms);
+
+  async function closeIfSubmitted() {
+    if (isExamActive && (await controller.checkSubmission()) && isExamActive) {
+      enterRecordedView();
+    }
+  }
+
+  // The first load is the form opening. A later one means it moved on, perhaps by being submitted.
+  examIframe?.addEventListener?.('load', () => {
+    if (!isExamActive) {
+      return;
+    }
+    formLoadCount += 1;
+    if (formLoadCount < 2) {
+      return;
+    }
+    cancelQuickChecks();
+    quickCheckTimers = FORM_CHANGE_CHECK_DELAYS_MS.map((ms) =>
+      scheduleTimeout(() => void closeIfSubmitted(), ms)
+    );
+  });
+
+  reenterFullscreenBtn?.addEventListener?.('click', () => requestFullscreenSafe());
+  fsWarningReenterBtn?.addEventListener?.('click', () => requestFullscreenSafe());
 
   function formatLocalClock() {
     try {
@@ -1739,10 +1834,15 @@ export function initStudentPage(
       if (wakeLockSentinel && wakeLockSentinel.released === false) {
         return;
       }
+      const run = examRun;
       const req = nav?.wakeLock?.request?.('screen');
       if (req && typeof req.then === 'function') {
         req.then(
           (sentinel) => {
+            if (run !== examRun) {
+              sentinel?.release?.()?.catch?.(() => {});
+              return;
+            }
             wakeLockSentinel = sentinel || null;
           },
           () => {}
@@ -1762,11 +1862,16 @@ export function initStudentPage(
       return false;
     }
     isReacquiringMedia = true;
+    const run = examRun;
     try {
       const fresh = await nav.mediaDevices.getUserMedia({
         video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } },
         audio: true,
       });
+      if (run !== examRun) {
+        stopMediaStream(fresh);
+        return false;
+      }
       const previous = activeStream;
       activeStream = fresh;
       if (hudVideo) {
@@ -2027,6 +2132,9 @@ export function initStudentPage(
       return;
     }
     const res = await controller.recordExternalViolation(reason, Date.now(), captureSnapshotBase64);
+    if (!isExamActive) {
+      return;
+    }
     updateHudState(res);
     if (res.counted && res.alertMessage) {
       showMalpracticeAlert(res.alertMessage, res);
@@ -2073,6 +2181,7 @@ export function initStudentPage(
   }
 
   function startRuntimeMonitors(sessionId) {
+    formLoadCount = 0;
     startDuplicateTabChannel(sessionId);
     requestWakeLockSafe();
 
@@ -2113,6 +2222,7 @@ export function initStudentPage(
 
     let blurCheckTimerId = null;
     let iframeBlurSinceMs = null;
+    examCleanups.push(() => clearTimeout(blurCheckTimerId));
 
     const runRuntimeCheck = async () => {
       if (!isExamActive) {
@@ -2157,6 +2267,9 @@ export function initStudentPage(
         screenExtended: Boolean(win?.screen?.isExtended),
       };
       const tickRes = await controller.evaluateTick(snapshot, Date.now(), captureSnapshotBase64);
+      if (!isExamActive) {
+        return;
+      }
       updateHudState(tickRes);
       if (tickRes.locked) {
         applyFullscreenWarningUI(false, 0, true);
@@ -2177,10 +2290,10 @@ export function initStudentPage(
       }
     };
 
-    scheduleInterval(() => void runRuntimeCheck(), RUNTIME_POLL_INTERVAL_MS);
+    scheduleExamInterval(() => void runRuntimeCheck(), RUNTIME_POLL_INTERVAL_MS);
 
     if (examElapsedTimer) {
-      scheduleInterval(() => {
+      scheduleExamInterval(() => {
         if (!isExamActive || examStartedAtMs === null) {
           return;
         }
@@ -2192,13 +2305,13 @@ export function initStudentPage(
       }, 1000);
     }
 
-    scheduleInterval(() => {
+    scheduleExamInterval(() => {
       if (isExamActive) {
         collectAudioLevel();
       }
     }, AUDIO_COLLECT_INTERVAL_MS);
 
-    scheduleInterval(async () => {
+    scheduleExamInterval(async () => {
       if (!isExamActive) {
         return;
       }
@@ -2220,13 +2333,16 @@ export function initStudentPage(
         Date.now(),
         captureSnapshotBase64
       );
+      if (!isExamActive) {
+        return;
+      }
       updateHudState(mediaRes, mediaRes.cameraOk, mediaRes.rms);
       if (mediaRes.counted && mediaRes.alertMessage) {
         showMalpracticeAlert(mediaRes.alertMessage, mediaRes);
       }
     }, MEDIA_SAMPLE_INTERVAL_MS);
 
-    scheduleInterval(() => {
+    scheduleExamInterval(() => {
       if (!isExamActive) {
         return;
       }
@@ -2235,28 +2351,24 @@ export function initStudentPage(
       populateStealthWatermark(activeWatermarkTiles);
     }, WATERMARK_REFRESH_INTERVAL_MS);
 
-    scheduleInterval(() => {
+    scheduleExamInterval(() => {
       if (!isExamActive) {
         return;
       }
       void controller.sendHeartbeat(new Date().toISOString());
     }, HEARTBEAT_INTERVAL_MS);
 
-    scheduleInterval(async () => {
-      if (isExamActive && (await controller.checkSubmission()) && isExamActive) {
-        enterRecordedView();
-      }
-    }, SUBMISSION_POLL_INTERVAL_MS);
+    scheduleExamInterval(() => void closeIfSubmitted(), SUBMISSION_POLL_INTERVAL_MS);
 
-    doc.addEventListener?.('visibilitychange', () => {
+    listenDuringExam(doc, 'visibilitychange', () => {
       // Browsers release the screen wake lock whenever the page is hidden; take it back.
       if (isExamActive && (doc.visibilityState || 'visible') === 'visible') {
         requestWakeLockSafe();
       }
       void runRuntimeCheck();
     });
-    doc.addEventListener?.('fullscreenchange', () => void runRuntimeCheck());
-    win?.addEventListener?.('blur', () => {
+    listenDuringExam(doc, 'fullscreenchange', () => void runRuntimeCheck());
+    listenDuringExam(win, 'blur', () => {
       if (blurCheckTimerId) {
         clearTimeout(blurCheckTimerId);
       }
@@ -2265,25 +2377,18 @@ export function initStudentPage(
         void runRuntimeCheck();
       }, 250);
     });
-    win?.addEventListener?.('focus', () => {
+    listenDuringExam(win, 'focus', () => {
       if (blurCheckTimerId) {
         clearTimeout(blurCheckTimerId);
         blurCheckTimerId = null;
       }
       iframeBlurSinceMs = null;
     });
-    win?.addEventListener?.('resize', () => void runRuntimeCheck());
-
-    if (reenterFullscreenBtn) {
-      reenterFullscreenBtn.addEventListener('click', () => requestFullscreenSafe());
-    }
-    if (fsWarningReenterBtn) {
-      fsWarningReenterBtn.addEventListener('click', () => requestFullscreenSafe());
-    }
+    listenDuringExam(win, 'resize', () => void runRuntimeCheck());
 
     // Deterrent: block context menu, clipboard copy/cut/paste, DevTools & PrintScreen/Ctrl+P
     for (const evtName of ['contextmenu', 'copy', 'cut', 'paste']) {
-      doc.addEventListener?.(evtName, (event) => {
+      listenDuringExam(doc, evtName, (event) => {
         event.preventDefault?.();
         if (evtName === 'copy' || evtName === 'cut') {
           try {
@@ -2320,13 +2425,13 @@ export function initStudentPage(
       }
     };
 
-    win?.addEventListener?.('keydown', handleKeyEvent);
-    win?.addEventListener?.('keyup', (event) => {
+    listenDuringExam(win, 'keydown', handleKeyEvent);
+    listenDuringExam(win, 'keyup', (event) => {
       if (event?.key === 'PrintScreen') {
         void handleExternalViolation('SCREENSHOT_OR_PRINT_ATTEMPT');
       }
     });
-    win?.addEventListener?.('beforeprint', () => {
+    listenDuringExam(win, 'beforeprint', () => {
       void handleExternalViolation('SCREENSHOT_OR_PRINT_ATTEMPT');
     });
 
@@ -2339,6 +2444,7 @@ export function initStudentPage(
             void handleExternalViolation('WATERMARK_TAMPERED');
           }
         });
+        examCleanups.push(() => stealthObserver.disconnect?.());
         if (examStage) {
           stealthObserver.observe(examStage, {
             childList: true,
@@ -2358,6 +2464,7 @@ export function initStudentPage(
             }
           }
         });
+        examCleanups.push(() => rootObserver.disconnect?.());
         if (doc.documentElement) {
           rootObserver.observe(doc.documentElement, { childList: true });
         }
@@ -2955,6 +3062,10 @@ export function initStudentPage(
       resetViewScoreDialog();
       enterSubmittedScoreView(rawScoreUrl);
     });
+  }
+
+  if (controller.hasRecordedSubmission()) {
+    showOnlyView(recordedView);
   }
 }
 
