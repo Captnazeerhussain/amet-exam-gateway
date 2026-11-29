@@ -195,7 +195,10 @@ test('initSetupPage wires key generators, form submit, and error handling on a D
   assert.match(elements['exam-pin'].value, /^EXM-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
   assert.match(elements['unlock-pin'].value, /^TCH-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
 
-  await elements['setup-form'].dispatch('submit', { preventDefault() {} });
+  // Paper -> keys and rules -> student link, then create the link.
+  for (let i = 0; i < 3; i += 1) {
+    await elements['setup-form'].dispatch('submit', { preventDefault() {} });
+  }
   assert.equal(elements['setup-error'].hidden, true);
   assert.equal(elements['result-panel'].hidden, false);
   assert.match(elements['student-link-output'].value, /^https:\/\/example\.github\.io\/exam-proctor\/\?exam=/);

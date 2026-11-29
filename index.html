@@ -56,171 +56,149 @@
       </section>
     </main>
 
-    <main id="start-gate" class="student-shell student-shell-wide" hidden>
-      <section class="proctor-card checkin-card">
-        <div class="checkin-card-grid">
-          <div class="exam-brief-col">
-            <div class="badge-pill">OFFICIAL COMPUTER-BASED EXAMINATION</div>
-            <h1 class="paper-hero-code">261NS1A14PD</h1>
-            <p class="paper-hero-subtitle">AMET University — B.Sc. 25 Exam Gateway</p>
+    <main id="start-gate" class="student-shell" hidden>
+      <section class="proctor-card checkin-card step-card">
+        <p id="checkin-step-indicator" class="step-indicator">Step 1 of 3</p>
 
-            <div id="policy-summary" class="policy-spec-box">
-              Policy: Active front camera, microphone, and fullscreen focus monitoring are required throughout the examination.
+        <form id="start-form" class="setup-form" novalidate>
+          <section id="step-details" class="step-panel" aria-labelledby="step-details-heading">
+            <h1 id="step-details-heading" tabindex="-1">Your details</h1>
+            <p class="subtitle">Type your details exactly as registered with your university.</p>
+            <div id="details-error" class="alert-banner alert-error" role="alert" hidden></div>
+
+            <div class="field-group">
+              <label for="student-name">Full name</label>
+              <input
+                id="student-name"
+                name="studentName"
+                type="text"
+                required
+                placeholder="e.g. Riya Patel"
+                autocomplete="name"
+              />
             </div>
 
-            <div class="protocol-section">
-              <h2 class="protocol-heading">Candidate Examination Protocol</h2>
-              <ol class="protocol-list">
-                <li>
-                  <strong>Biometric Camera &amp; Audio Lock</strong>
-                  <span>Continuous front-camera liveness and microphone monitoring remain active from sign-in through submission.</span>
-                </li>
-                <li>
-                  <strong>Fullscreen &amp; Display Integrity</strong>
-                  <span>Fullscreen lock is enforced. Tab switching, window blur, split-screen, or extended monitors trigger recorded strikes.</span>
-                </li>
-                <li>
-                  <strong>Zero External / AI Aids</strong>
-                  <span>Print/screenshot shortcuts, clipboard copying, developer tools, virtual cameras, and injected extensions are blocked.</span>
-                </li>
-                <li>
-                  <strong>Automated Malpractice Dispatch to Examiner</strong>
-                  <span>Violations and timestamped camera snapshots are logged and dispatched immediately to the AMET Chief Invigilator.</span>
-                </li>
-              </ol>
-            </div>
-          </div>
-
-          <div class="exam-checkin-col">
-            <div class="checkin-col-header">
-              <h2>Candidate Sign-In &amp; Hardware Verification</h2>
-              <p class="subtitle">Enter your official university credentials and paper access key below.</p>
+            <div class="field-group">
+              <label for="roll-id">Register / roll number</label>
+              <input
+                id="roll-id"
+                name="rollId"
+                type="text"
+                required
+                placeholder="e.g. 261NS1A1401"
+                autocomplete="off"
+              />
             </div>
 
+            <div class="field-group">
+              <label for="exam-pin">Exam key</label>
+              <input
+                id="exam-pin"
+                name="examPin"
+                type="text"
+                required
+                placeholder="EXM-9X4K-2026"
+                autocomplete="off"
+                autocapitalize="characters"
+                spellcheck="false"
+              />
+              <span class="field-hint">Your invigilator announces this key.</span>
+            </div>
+
+            <div id="resume-field-group" class="field-group" hidden>
+              <label for="resume-pin">Invigilator Resume Key</label>
+              <input
+                id="resume-pin"
+                name="resumePin"
+                type="password"
+                placeholder="Entered by your invigilator"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <span class="field-hint">Only needed to re-enter after a crash, reload, or device change. Your invigilator types the Teacher Unlock Key here.</span>
+            </div>
+
+            <div class="step-actions">
+              <button type="submit" id="details-continue-btn" class="btn btn-primary btn-block">Continue</button>
+            </div>
+          </section>
+
+          <section id="step-camera" class="step-panel" aria-labelledby="step-camera-heading" hidden>
+            <h1 id="step-camera-heading" tabindex="-1">Camera and microphone</h1>
+            <p class="subtitle">Both stay on for the whole exam.</p>
+            <div id="camera-error" class="alert-banner alert-error" role="alert" hidden></div>
+
+            <video id="check-video" class="check-video" autoplay playsinline muted aria-label="Camera preview"></video>
+            <div class="mic-meter-track" aria-label="Microphone level">
+              <div id="check-mic-fill" class="mic-meter-fill"></div>
+            </div>
+
+            <details class="setup-guide">
+              <summary>Camera or Microphone Blocked? Permission Help</summary>
+              <ul class="guide-steps">
+                <li><strong>Chrome (Desktop &amp; Android):</strong> Click the site-settings / lock icon in the address bar &rarr; <strong>Permissions</strong> &rarr; Allow <strong>Camera</strong> and <strong>Microphone</strong>, then retry.</li>
+                <li><strong>iPhone / iPad Safari:</strong> Tap <strong>AA</strong> in the address bar &rarr; <strong>Website Settings</strong> &rarr; set <strong>Camera</strong> and <strong>Microphone</strong> to <strong>Allow</strong>.</li>
+                <li>Virtual cameras (OBS, ManyCam, Snap Camera) and in-app browsers (WhatsApp, Instagram) are automatically blocked.</li>
+              </ul>
+            </details>
+
+            <div class="step-actions">
+              <button type="button" id="camera-back-btn" class="btn btn-secondary">Back</button>
+              <button type="submit" id="camera-btn" class="btn btn-primary">Turn on camera and microphone</button>
+            </div>
+          </section>
+
+          <section id="step-rules" class="step-panel" aria-labelledby="step-rules-heading" hidden>
+            <h1 id="step-rules-heading" tabindex="-1">Rules and begin</h1>
             <div id="start-error" class="alert-banner alert-error" role="alert" hidden></div>
 
-            <form id="start-form" class="setup-form" novalidate>
-              <div class="form-grid">
-                <div class="field-group field-span-2">
-                  <label for="student-name">Candidate Full Name</label>
-                  <input
-                    id="student-name"
-                    name="studentName"
-                    type="text"
-                    required
-                    placeholder="e.g. Riya Patel"
-                    autocomplete="name"
-                  />
-                </div>
+            <ul class="rules-list">
+              <li>Keep your camera and microphone on.</li>
+              <li>Stay in fullscreen. Do not switch tabs or apps.</li>
+              <li>No notes, phones, AI tools, screenshots or copying.</li>
+              <li>Breaking a rule records a strike and alerts the invigilator.</li>
+            </ul>
 
-                <div class="field-group field-span-2">
-                  <label for="roll-id">Register / Roll Number</label>
-                  <input
-                    id="roll-id"
-                    name="rollId"
-                    type="text"
-                    required
-                    placeholder="e.g. 261NS1A1401"
-                    autocomplete="off"
-                  />
-                </div>
+            <div id="policy-summary" class="policy-spec-box">
+              Camera, microphone and fullscreen are monitored throughout the exam.
+            </div>
 
-                <div class="field-group field-span-2">
-                  <label for="exam-pin">Examination Access Key</label>
-                  <input
-                    id="exam-pin"
-                    name="examPin"
-                    type="text"
-                    required
-                    placeholder="EXM-9X4K-2026"
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                  <span class="field-hint">Enter the exact alphanumeric Examination Access Key announced by your invigilator.</span>
-                </div>
+            <label class="confirm-check-row" for="confirm-environment-checkbox">
+              <input id="confirm-environment-checkbox" type="checkbox" required />
+              <span>I will do this exam on my own, and I have closed all other tabs and apps.</span>
+            </label>
 
-                <div id="resume-field-group" class="field-group field-span-2" hidden>
-                  <label for="resume-pin">Invigilator Resume Key</label>
-                  <input
-                    id="resume-pin"
-                    name="resumePin"
-                    type="password"
-                    placeholder="Entered by your invigilator"
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                  <span class="field-hint">Only needed to re-enter after a crash, reload, or device change. Your invigilator types the Teacher Unlock Key here.</span>
-                </div>
-              </div>
+            <div class="step-actions">
+              <button type="button" id="rules-back-btn" class="btn btn-secondary">Back</button>
+              <button type="submit" id="start-exam-btn" class="btn btn-primary">Begin exam</button>
+            </div>
+          </section>
+        </form>
 
-              <details class="setup-guide">
-                <summary>Camera or Microphone Blocked? Permission Help</summary>
-                <ul class="guide-steps">
-                  <li><strong>Chrome (Desktop &amp; Android):</strong> Click the site-settings / lock icon in the address bar &rarr; <strong>Permissions</strong> &rarr; Allow <strong>Camera</strong> and <strong>Microphone</strong>, then retry.</li>
-                  <li><strong>iPhone / iPad Safari:</strong> Tap <strong>AA</strong> in the address bar &rarr; <strong>Website Settings</strong> &rarr; set <strong>Camera</strong> and <strong>Microphone</strong> to <strong>Allow</strong>.</li>
-                  <li>Virtual cameras (OBS, ManyCam, Snap Camera) and in-app browsers (WhatsApp, Instagram) are automatically blocked.</li>
-                </ul>
-              </details>
-
-              <p class="honour-declaration">
-                Honour Declaration: I affirm that I will complete examination <strong>261NS1A14PD</strong> independently without external assistance and consent to continuous automated proctoring.
-              </p>
-
-              <label class="confirm-check-row" for="confirm-environment-checkbox">
-                <input id="confirm-environment-checkbox" type="checkbox" required />
-                <span>
-                  I confirm that I have <strong>closed all other browser tabs, apps, and windows</strong>, unplugged external displays, and understand <strong>Fullscreen mode</strong> is required throughout the examination.
-                </span>
-              </label>
-
-              <div class="gate-step-actions">
-                <button type="button" id="google-signin-gate-btn" class="btn btn-secondary btn-block">
-                  Step 0 (Required): Sign in to Google Account First
-                </button>
-                <div id="google-signin-status" class="gate-status-pill gate-status-pending">
-                  Step 0 Required: Sign in to Google Account before entering Fullscreen (use a normal non-Incognito browser with third-party cookies enabled).
-                </div>
-                <button type="button" id="enter-fullscreen-gate-btn" class="btn btn-secondary btn-block" disabled>
-                  Step 1: Enter Fullscreen &amp; Confirm Other Tabs Closed
-                </button>
-                <div id="fullscreen-gate-status" class="gate-status-pill gate-status-pending">
-                  Step 0 Required: Sign in to Google Account first to unlock Step 1.
-                </div>
-              </div>
-
-              <div class="form-actions">
-                <button type="submit" id="start-exam-btn" class="btn btn-primary btn-block" disabled>
-                  Step 2: Verify Hardware &amp; Begin Examination
-                </button>
-              </div>
-            </form>
-
-            <details id="teacher-reset-panel" class="setup-guide">
-              <summary>Invigilator: Clear Browser &amp; Google ID for Re-Exam</summary>
-              <p class="field-hint">
-                Clears this browser&rsquo;s saved exam session, submission lock, and strike history, and opens Google Account sign-out so a re-exam or next candidate can start fresh.
-              </p>
-              <div id="teacher-reset-error" class="alert-banner alert-error" role="alert" hidden></div>
-              <div id="teacher-reset-success" class="gate-status-pill gate-status-ok" hidden></div>
-              <div class="field-group">
-                <label for="teacher-reset-pin">Teacher Unlock Key</label>
-                <input
-                  id="teacher-reset-pin"
-                  name="teacherResetPin"
-                  type="password"
-                  placeholder="TCH-7M2P-9Q4W-K3HD"
-                  autocomplete="off"
-                  spellcheck="false"
-                />
-              </div>
-              <div class="form-actions">
-                <button type="button" id="teacher-reset-btn" class="btn btn-secondary btn-block">
-                  Clear Browser &amp; Sign Out Google ID for Re-Exam
-                </button>
-              </div>
-            </details>
+        <details id="teacher-reset-panel" class="setup-guide">
+          <summary>Invigilator: Clear Browser for Re-Exam</summary>
+          <p class="field-hint">
+            Clears this browser&rsquo;s saved exam session, submission lock, and strike history so a re-exam or next candidate can start fresh.
+          </p>
+          <div id="teacher-reset-error" class="alert-banner alert-error" role="alert" hidden></div>
+          <div id="teacher-reset-success" class="gate-status-pill gate-status-ok" hidden></div>
+          <div class="field-group">
+            <label for="teacher-reset-pin">Teacher Unlock Key</label>
+            <input
+              id="teacher-reset-pin"
+              name="teacherResetPin"
+              type="password"
+              placeholder="TCH-7M2P-9Q4W-K3HD"
+              autocomplete="off"
+              spellcheck="false"
+            />
           </div>
-        </div>
+          <div class="form-actions">
+            <button type="button" id="teacher-reset-btn" class="btn btn-secondary btn-block">
+              Clear Browser for Re-Exam
+            </button>
+          </div>
+        </details>
       </section>
     </main>
 
@@ -410,7 +388,7 @@
             Open Score in New Tab
           </a>
           <button type="button" id="submitted-reexam-btn" class="btn btn-secondary btn-block">
-            Invigilator: Clear Browser &amp; Google ID for Re-Exam
+            Invigilator: Clear Browser for Re-Exam
           </button>
         </div>
       </section>

@@ -19,6 +19,7 @@ import {
   formatAiCanaryText,
   formatMalpracticeAlert,
 } from '../core/watermark.js';
+import { createStepFlow } from './steps.js';
 
 const CONSECUTIVE_MEDIA_VIOLATION_THRESHOLD = 3;
 const RUNTIME_POLL_INTERVAL_MS = 350;
@@ -1089,11 +1090,14 @@ export function initStudentPage(
   const policySummary = doc.getElementById('policy-summary');
   const startError = doc.getElementById('start-error');
   const startForm = doc.getElementById('start-form');
-  const googleSignInGateBtn = doc.getElementById('google-signin-gate-btn');
-  const googleSignInStatus = doc.getElementById('google-signin-status');
-  const enterFullscreenGateBtn = doc.getElementById('enter-fullscreen-gate-btn');
-  const fullscreenGateStatus = doc.getElementById('fullscreen-gate-status');
   const startExamBtn = doc.getElementById('start-exam-btn');
+  const detailsError = doc.getElementById('details-error');
+  const cameraError = doc.getElementById('camera-error');
+  const cameraBtn = doc.getElementById('camera-btn');
+  const cameraBackBtn = doc.getElementById('camera-back-btn');
+  const rulesBackBtn = doc.getElementById('rules-back-btn');
+  const checkVideo = doc.getElementById('check-video');
+  const checkMicFill = doc.getElementById('check-mic-fill');
   const studentNameInput = doc.getElementById('student-name');
   const rollIdInput = doc.getElementById('roll-id');
   const examPinInput = doc.getElementById('exam-pin');
@@ -1212,7 +1216,7 @@ export function initStudentPage(
     }
 
     const topbarHeight =
-      aspectMode === 'mobile-landscape' ? '34px' : aspectMode === 'mobile-portrait' ? '38px' : '48px';
+      aspectMode === 'mobile-landscape' ? '48px' : aspectMode === 'mobile-portrait' ? '52px' : '48px';
 
     appRoot.setAttribute?.('data-device-type', envCheck.deviceType);
     appRoot.setAttribute?.('data-mobile', isMobileLayout ? 'true' : 'false');
@@ -1734,6 +1738,15 @@ export function initStudentPage(
     return Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
   }
 
+  function readWindowSize() {
+    return {
+      screenWidth: win?.screen?.width || win?.innerWidth || 0,
+      screenHeight: win?.screen?.height || win?.innerHeight || 0,
+      innerWidth: win?.innerWidth || 0,
+      innerHeight: win?.innerHeight || 0,
+    };
+  }
+
   function updateHudState(state, cameraOkFlag, rms) {
     if (strikePill && state) {
       strikePill.textContent = `Strikes: ${state.strikes} / ${state.maxStrikes}`;
@@ -2079,10 +2092,7 @@ export function initStudentPage(
         isFullscreen,
         hasFocus: effectiveHasFocus,
         visibilityState,
-        screenWidth: win?.screen?.width || win?.innerWidth || 0,
-        screenHeight: win?.screen?.height || win?.innerHeight || 0,
-        innerWidth: win?.innerWidth || 0,
-        innerHeight: win?.innerHeight || 0,
+        ...readWindowSize(),
         screenExtended: Boolean(win?.screen?.isExtended),
       };
       const tickRes = await controller.evaluateTick(snapshot, Date.now(), captureSnapshotBase64);
@@ -2294,198 +2304,126 @@ export function initStudentPage(
   }
 
   if (startForm) {
-    let isStarting = false;
-    let hasConfirmedGoogleSignIn = !googleSignInGateBtn;
-    let hasConfirmedFullscreenGate = !enterFullscreenGateBtn;
-    let googleSignInPollTimer = null;
-
-    const isGateGoogleReady = () => !googleSignInGateBtn || hasConfirmedGoogleSignIn;
-
-    const isGateFullscreenReady = () =>
-      !enterFullscreenGateBtn ||
-      (hasConfirmedFullscreenGate && (!envCheck.supportsFullscreen || isCurrentlyFullscreen()));
-
-    const syncPreStartGate = () => {
-      const googleReady = isGateGoogleReady();
-      if (enterFullscreenGateBtn) {
-        enterFullscreenGateBtn.disabled = !googleReady;
+    const stepFlow = createStepFlow(doc, {
+      panels: ['step-details', 'step-camera', 'step-rules'],
+      indicatorId: 'checkin-step-indicator',
+    });
+    const showStep = (step) => {
+      stepFlow.go(step);
+      if (teacherResetPanel) {
+        teacherResetPanel.hidden = stepFlow.current() !== 1;
       }
-      if (googleSignInStatus && googleSignInGateBtn) {
-        googleSignInStatus.classList?.remove('gate-status-pending', 'gate-status-ok');
-        googleSignInStatus.classList?.add(googleReady ? 'gate-status-ok' : 'gate-status-pending');
+    };
+
+    const showError = (box, message) => {
+      if (box) {
+        box.textContent = message;
+        box.hidden = !message;
+        if (message) {
+          box.scrollIntoView?.({ block: 'nearest' });
+        }
       }
-      if (!enterFullscreenGateBtn) {
+    };
+
+    // A button that disabled itself loses focus; give it back so Enter still works.
+    const refocus = (button, step) => {
+      if (stepFlow.current() === step) {
+        button?.focus?.({ preventScroll: true });
+      }
+    };
+    const clearStepErrors = () => {
+      for (const box of [detailsError, cameraError, startError]) {
+        showError(box, '');
+      }
+    };
+
+    // The stream opened on step 2, held here until the exam takes it over.
+    let checkStream = null;
+    // Bumped on every release so a stream that arrives afterwards is stopped, not shown.
+    let checkRequest = 0;
+    let isCameraPending = false;
+    let micPreviewTimer = null;
+
+    const setCameraPending = (pending) => {
+      isCameraPending = pending;
+      if (cameraBtn) {
+        cameraBtn.disabled = pending;
+      }
+    };
+
+    const attachPreview = (video, stream) => {
+      if (!video) {
         return;
       }
-      const ready = googleReady && isGateFullscreenReady();
-      if (startExamBtn && !isStarting) {
-        startExamBtn.disabled = !ready;
+      try {
+        video.srcObject = stream;
+        if (stream) {
+          video.play?.().catch?.(() => {});
+        }
+      } catch {
+        // Ignore preview attach errors on headless mocks.
       }
-      if (fullscreenGateStatus) {
-        fullscreenGateStatus.classList?.remove('gate-status-pending', 'gate-status-ok');
-        if (!googleReady) {
-          fullscreenGateStatus.classList?.add('gate-status-pending');
-          fullscreenGateStatus.textContent =
-            'Step 0 Required: Sign in to Google Account first to unlock Step 1.';
-        } else if (ready) {
-          fullscreenGateStatus.classList?.add('gate-status-ok');
-          fullscreenGateStatus.textContent =
-            'Fullscreen Active & Other Tabs Confirmed — You may now click Verify Hardware & Begin Examination.';
+    };
+
+    const stopMicPreview = () => {
+      if (micPreviewTimer !== null) {
+        if (win?.clearInterval) {
+          win.clearInterval(micPreviewTimer);
         } else {
-          fullscreenGateStatus.classList?.add('gate-status-pending');
-          fullscreenGateStatus.textContent =
-            'Step 1 Required: Enter Fullscreen mode first (close all other tabs/apps).';
+          clearInterval(micPreviewTimer);
         }
+        micPreviewTimer = null;
+      }
+      if (checkMicFill?.style) {
+        checkMicFill.style.width = '0%';
       }
     };
 
-    const setStartPending = (pending) => {
-      isStarting = pending;
-      if (startExamBtn) {
-        startExamBtn.disabled = pending || !(isGateGoogleReady() && isGateFullscreenReady());
+    const startMicPreview = (stream) => {
+      stopMicPreview();
+      attachAudioAnalyser(stream);
+      const timerFn = win?.setInterval ? win.setInterval.bind(win) : setInterval;
+      micPreviewTimer = timerFn(() => {
+        const samples = sampleAudioTimeDomain();
+        if (samples && checkMicFill?.style) {
+          const { rms } = analyzeAudioSamples(samples);
+          checkMicFill.style.width = `${Math.min(100, Math.round(rms * 400))}%`;
+        }
+      }, 120);
+    };
+
+    const releaseCheckStream = () => {
+      checkRequest += 1;
+      setCameraPending(false);
+      stopMicPreview();
+      stopMediaStream(checkStream);
+      checkStream = null;
+      attachPreview(checkVideo, null);
+      if (cameraBtn) {
+        cameraBtn.textContent = 'Turn on camera and microphone';
       }
     };
 
-    if (googleSignInGateBtn) {
-      const completeGoogleSignIn = () => {
-        if (googleSignInPollTimer) {
-          clearInterval(googleSignInPollTimer);
-          googleSignInPollTimer = null;
-        }
-        hasConfirmedGoogleSignIn = true;
-        if (googleSignInStatus) {
-          googleSignInStatus.textContent =
-            'Google Sign-In completed — proceed to Step 1 (Enter Fullscreen).';
-        }
-        syncPreStartGate();
-      };
+    const mediaMessage = (code) =>
+      code === 'VIRTUAL_CAMERA_BLOCKED'
+        ? 'Virtual camera detected (e.g. OBS / ManyCam / Snap Camera). Switch to your physical webcam and retry.'
+        : 'Your camera or microphone track is inactive or muted. Enable both devices and retry.';
 
-      googleSignInGateBtn.addEventListener('click', () => {
-        if (googleSignInPollTimer) {
-          clearInterval(googleSignInPollTimer);
-          googleSignInPollTimer = null;
-        }
-        try {
-          const popup = win?.open?.(
-            'https://accounts.google.com/ServiceLogin?continue=https://docs.google.com/forms/',
-            'amet_google_signin',
-            'width=520,height=660'
-          );
-          if (!popup) {
-            if (googleSignInStatus) {
-              googleSignInStatus.textContent =
-                'Popup blocked — allow popups for this site and click Step 0 again to sign in.';
-            }
-            syncPreStartGate();
-            return;
-          }
-          if (typeof popup.closed !== 'boolean') {
-            completeGoogleSignIn();
-            return;
-          }
-          if (googleSignInStatus) {
-            googleSignInStatus.textContent =
-              'Google Sign-In opened. Complete sign-in and close that window to unlock Step 1. (Use a normal non-Incognito browser with third-party cookies enabled.)';
-          }
-          googleSignInPollTimer = setInterval(() => {
-            try {
-              if (popup.closed) {
-                completeGoogleSignIn();
-              }
-            } catch {
-              completeGoogleSignIn();
-            }
-          }, 300);
-        } catch {
-          if (googleSignInStatus) {
-            googleSignInStatus.textContent =
-              'Could not open Google Sign-In popup — allow popups for this site and retry Step 0.';
-          }
-        }
-      });
-    }
-
-    if (enterFullscreenGateBtn) {
-      syncPreStartGate();
-      doc.addEventListener?.('fullscreenchange', () => {
-        if (!isExamActive) {
-          syncPreStartGate();
-        }
-      });
-      enterFullscreenGateBtn.addEventListener('click', async () => {
-        if (!isGateGoogleReady()) {
-          if (startError) {
-            startError.textContent = 'Complete Step 0 (Google Sign-In) before entering Fullscreen.';
-            startError.hidden = false;
-          }
-          syncPreStartGate();
-          return;
-        }
-        if (startError) {
-          startError.hidden = true;
-          startError.textContent = '';
-        }
-        if (envCheck.supportsFullscreen) {
-          await requestFullscreenSafe();
-          // fullscreenElement is set during the browser's next frame after the promise settles.
-          if (!isCurrentlyFullscreen()) {
-            await new Promise((resolve) => setTimeout(resolve, 150));
-          }
-        }
-        hasConfirmedFullscreenGate = true;
-        syncPreStartGate();
-        if (envCheck.supportsFullscreen && !isCurrentlyFullscreen() && startError) {
-          startError.textContent =
-            'Fullscreen did not start. Allow Fullscreen for this site and click Step 1 again (F11 browser fullscreen is not detected — use the Step 1 button).';
-          startError.hidden = false;
-        }
-      });
-    }
-
-    startForm.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      if (isStarting) {
-        return;
+    const failCamera = (message) => {
+      releaseCheckStream();
+      if (stepFlow.current() > 1) {
+        showStep(2);
       }
-      if (startError) {
-        startError.hidden = true;
-        startError.textContent = '';
-      }
+      showError(cameraError, message);
+      refocus(cameraBtn, 2);
+    };
 
-      if (enterFullscreenGateBtn && !isGateFullscreenReady()) {
-        if (startError) {
-          startError.textContent =
-            'Click "Step 1: Enter Fullscreen & Confirm Other Tabs Closed" first and stay in Fullscreen mode before beginning.';
-          startError.hidden = false;
-        }
-        syncPreStartGate();
-        return;
-      }
-
-      const studentName = studentNameInput?.value || '';
-      const rollId = rollIdInput?.value || '';
-      const examPin = examPinInput?.value || '';
-      const resumePin = resumeFieldGroup && !resumeFieldGroup.hidden ? resumePinInput?.value || '' : '';
-
-      if (!studentName.trim() || !rollId.trim() || !examPin.trim()) {
-        if (startError) {
-          startError.textContent =
-            'Please enter your Full Name, Roll/Student ID, and Exam Access Key.';
-          startError.hidden = false;
-        }
-        return;
-      }
-
-      if (confirmEnvCheckbox && !confirmEnvCheckbox.checked) {
-        if (startError) {
-          startError.textContent =
-            'Please confirm that you have closed all other tabs, apps, and windows and are ready for Fullscreen mode.';
-          startError.hidden = false;
-        }
-        return;
-      }
-
-      setStartPending(true);
+    const turnOnCamera = async () => {
+      releaseCheckStream();
+      const request = checkRequest;
+      setCameraPending(true);
+      // Warm up shared AudioContext inside user gesture so iOS/Android allows audio & beeps.
+      ensureAudioContext();
       let stream = null;
       try {
         if (!nav?.mediaDevices?.getUserMedia) {
@@ -2496,29 +2434,131 @@ export function initStudentPage(
           audio: true,
         });
       } catch {
-        if (startError) {
-          startError.textContent =
-            'Camera and Microphone permission is required. Chrome: click the lock icon in the address bar -> Permissions -> Allow Camera & Mic. iPhone Safari: tap AA -> Website Settings -> Allow Camera & Microphone.';
-          startError.hidden = false;
+        if (request === checkRequest) {
+          failCamera(
+            'Camera and Microphone permission is required. Chrome: click the lock icon in the address bar -> Permissions -> Allow Camera & Mic. iPhone Safari: tap AA -> Website Settings -> Allow Camera & Microphone.'
+          );
         }
-        setStartPending(false);
+        return;
+      }
+      if (request !== checkRequest) {
+        stopMediaStream(stream);
+        return;
+      }
+      checkStream = stream;
+      attachPreview(checkVideo, stream);
+      await waitForVideoReady(checkVideo, 600);
+      if (request !== checkRequest) {
+        return;
+      }
+      const media = validateMediaTracks(extractStreamTracks(stream));
+      if (!media.valid) {
+        failCamera(mediaMessage(media.reason));
+        return;
+      }
+      for (const track of stream.getTracks?.() || []) {
+        track.addEventListener?.('ended', () => {
+          // While starting, startExam re-checks the tracks itself.
+          if (checkStream === stream && !isStarting) {
+            failCamera(mediaMessage('CAMERA_INACTIVE'));
+          }
+        });
+      }
+      startMicPreview(stream);
+      setCameraPending(false);
+      if (cameraBtn) {
+        cameraBtn.textContent = 'Continue';
+      }
+      refocus(cameraBtn, 2);
+    };
+
+    let isStarting = false;
+    // Set once an exam has started in this tab; only the teacher reset clears it.
+    let needsReset = false;
+    const setStartPending = (pending) => {
+      isStarting = pending;
+      if (startExamBtn) {
+        startExamBtn.disabled = pending;
+      }
+      if (rulesBackBtn) {
+        rulesBackBtn.disabled = pending;
+      }
+    };
+
+    // fullscreenElement is set during the browser's next frame after the promise settles.
+    const enterFullscreen = async () => {
+      await requestFullscreenSafe();
+      if (!isCurrentlyFullscreen()) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      return isCurrentlyFullscreen();
+    };
+
+    // The same size rule the live monitor strikes on. Browser zoom breaks it, so it is checked
+    // before the exam starts. The window may take a moment to resize after entering fullscreen.
+    const pageFillsScreen = async () => {
+      for (let attempt = 0; ; attempt += 1) {
+        const { violation } = evaluateRuntimeIntegrity({
+          deviceType: envCheck.deviceType,
+          isFullscreen: true,
+          hasFocus: true,
+          visibilityState: 'visible',
+          ...readWindowSize(),
+        });
+        if (violation !== 'SIDE_PANEL_OR_SPLIT_VIEW') {
+          return true;
+        }
+        if (attempt === 5) {
+          return false;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    };
+
+    const detailsMissing = () =>
+      [studentNameInput, rollIdInput, examPinInput].some((input) => !(input?.value || '').trim());
+
+    const beginExamFromRules = async () => {
+      const stream = checkStream;
+      const media = validateMediaTracks(stream ? extractStreamTracks(stream) : null);
+      if (!media.valid) {
+        failCamera(mediaMessage(media.reason));
+        return;
+      }
+      if (confirmEnvCheckbox && !confirmEnvCheckbox.checked) {
+        showError(startError, 'Tick the box to confirm the rules, then press Begin exam.');
         return;
       }
 
-      const tracks = extractStreamTracks(stream);
+      const studentName = studentNameInput?.value || '';
+      const rollId = rollIdInput?.value || '';
+      const examPin = examPinInput?.value || '';
+      const resumePin = resumeFieldGroup && !resumeFieldGroup.hidden ? resumePinInput?.value || '' : '';
 
-      // Warm up shared AudioContext inside user gesture so iOS/Android allows audio & beeps.
+      setStartPending(true);
       ensureAudioContext();
-      requestFullscreenSafe();
-
-      if (hudVideo) {
-        try {
-          hudVideo.srcObject = stream;
-          hudVideo.play?.().catch?.(() => {});
-        } catch {
-          // Ignore preview attach errors on headless mocks.
+      // Requested before any await so the click still counts as a user gesture.
+      const stopAtRules = (message) => {
+        showError(startError, message);
+        setStartPending(false);
+        refocus(startExamBtn, 3);
+      };
+      if (envCheck.supportsFullscreen) {
+        if (!(await enterFullscreen())) {
+          stopAtRules(
+            'Fullscreen did not start. Allow Fullscreen for this site and press the button again (F11 does not count).'
+          );
+          return;
+        }
+        if (!(await pageFillsScreen())) {
+          stopAtRules(
+            'The page does not fill your screen, so the exam cannot start. Set browser zoom to 100% (press Ctrl and 0, or Command and 0 on a Mac), close any side panel or split screen, then press Begin exam again.'
+          );
+          return;
         }
       }
+
+      attachPreview(hudVideo, stream);
 
       try {
         await waitForVideoReady(hudVideo, 600);
@@ -2527,7 +2567,7 @@ export function initStudentPage(
           studentName,
           rollId,
           examPin,
-          tracks,
+          tracks: extractStreamTracks(stream),
           snapshotBase64,
           resumePin,
         });
@@ -2535,6 +2575,9 @@ export function initStudentPage(
         if (resumePinInput) {
           resumePinInput.value = '';
         }
+        // The exam owns the stream from here, so releasing the check must not stop it.
+        checkStream = null;
+        releaseCheckStream();
         activeStream = stream;
         attachAudioAnalyser(activeStream);
         activeWatermarkTiles = started.watermarkTiles;
@@ -2567,48 +2610,85 @@ export function initStudentPage(
         }
 
         isExamActive = true;
+        needsReset = true;
         showOnlyView(examStage);
         startRuntimeMonitors(started.sessionId);
       } catch (err) {
-        stopMediaStream(stream);
-        if (hudVideo) {
-          try {
-            hudVideo.srcObject = null;
-          } catch {
-            // Ignore preview detach errors.
-          }
-        }
-        const code = err instanceof Error ? err.message : String(err);
-        let msg = code;
-        if (code === 'INVALID_EXAM_PIN') {
-          msg = 'Incorrect Exam Access Key. Verify the key announced by your teacher and retry.';
-        } else if (code === 'FORM_ALREADY_SUBMITTED') {
-          msg =
-            'Your examination form has already been saved and submitted. Access to the form is obsolete and cannot be reopened.';
-        } else if (code === 'KEY_ALREADY_USED') {
-          msg =
-            'This Examination Access Key has already been used for your Roll Number / browser. Re-opening is blocked — ask your invigilator to enter the Teacher Unlock Key in "Invigilator Resume Key" below to continue.';
-          if (resumeFieldGroup) {
-            resumeFieldGroup.hidden = false;
-          }
-        } else if (code === 'NOT_ON_ROSTER') {
-          msg =
-            'Your Name and Roll Number do not match the class list for this exam. Type them exactly as registered with your university (spaces and capital letters do not matter). If they are correct, ask your invigilator.';
-        } else if (code === 'INVALID_RESUME_KEY') {
-          msg = 'Invalid Invigilator Resume Key. Ask your invigilator to re-enter the Teacher Unlock Key.';
-        } else if (code === 'VIRTUAL_CAMERA_BLOCKED') {
-          msg =
-            'Virtual camera detected (e.g. OBS / ManyCam / Snap Camera). Switch to your physical webcam and retry.';
-        } else if (code === 'CAMERA_INACTIVE' || code === 'MIC_INACTIVE') {
-          msg = 'Your camera or microphone track is inactive or muted. Enable both devices and retry.';
-        }
-        if (startError) {
-          startError.textContent = msg;
-          startError.hidden = false;
-        }
+        attachPreview(hudVideo, null);
         setStartPending(false);
+        const code = err instanceof Error ? err.message : String(err);
+        if (code === 'VIRTUAL_CAMERA_BLOCKED' || code === 'CAMERA_INACTIVE' || code === 'MIC_INACTIVE') {
+          failCamera(mediaMessage(code));
+          return;
+        }
+        const detailMessages = {
+          INVALID_EXAM_PIN: 'Incorrect Exam Access Key. Verify the key announced by your teacher and retry.',
+          FORM_ALREADY_SUBMITTED:
+            'Your examination form has already been saved and submitted. Access to the form is obsolete and cannot be reopened.',
+          KEY_ALREADY_USED:
+            'This Examination Access Key has already been used for your Roll Number / browser. Re-opening is blocked — ask your invigilator to enter the Teacher Unlock Key in "Invigilator Resume Key" below to continue.',
+          NOT_ON_ROSTER:
+            'Your Name and Roll Number do not match the class list for this exam. Type them exactly as registered with your university (spaces and capital letters do not matter). If they are correct, ask your invigilator.',
+          INVALID_RESUME_KEY: 'Invalid Invigilator Resume Key. Ask your invigilator to re-enter the Teacher Unlock Key.',
+        };
+        if (code === 'KEY_ALREADY_USED' && resumeFieldGroup) {
+          resumeFieldGroup.hidden = false;
+        }
+        if (Object.hasOwn(detailMessages, code)) {
+          showStep(1);
+          showError(detailsError, detailMessages[code]);
+        } else {
+          showError(startError, code);
+          refocus(startExamBtn, 3);
+        }
+      }
+    };
+
+    startForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (needsReset && startGate && !startGate.hidden) {
+        clearStepErrors();
+        showStep(1);
+        showError(
+          detailsError,
+          'This browser already ran an exam. Ask your invigilator to clear this browser first.'
+        );
+        return;
+      }
+      if (isStarting) {
+        return;
+      }
+      const step = stepFlow.current();
+      if (step === 2 && isCameraPending) {
+        return;
+      }
+      clearStepErrors();
+
+      if (step === 1) {
+        if (detailsMissing()) {
+          showError(detailsError, 'Enter your full name, roll number and exam key.');
+          return;
+        }
+        showStep(2);
+      } else if (step === 2) {
+        if (!checkStream) {
+          await turnOnCamera();
+          return;
+        }
+        const media = validateMediaTracks(extractStreamTracks(checkStream));
+        if (!media.valid) {
+          failCamera(mediaMessage(media.reason));
+          return;
+        }
+        showStep(3);
+      } else {
+        await beginExamFromRules();
       }
     });
+
+    cameraBackBtn?.addEventListener('click', () => showStep(1));
+    rulesBackBtn?.addEventListener('click', () => showStep(2));
+    submittedReexamBtn?.addEventListener('click', () => showStep(1));
 
     if (teacherResetBtn) {
       teacherResetBtn.addEventListener('click', async () => {
@@ -2641,43 +2721,17 @@ export function initStudentPage(
         if (scoreUrlInput) scoreUrlInput.value = '';
         if (confirmEnvCheckbox) confirmEnvCheckbox.checked = false;
         if (resumeFieldGroup) resumeFieldGroup.hidden = true;
-        if (startError) {
-          startError.hidden = true;
-          startError.textContent = '';
-        }
-
-        if (googleSignInPollTimer) {
-          clearInterval(googleSignInPollTimer);
-          googleSignInPollTimer = null;
-        }
-        hasConfirmedGoogleSignIn = !googleSignInGateBtn;
-        hasConfirmedFullscreenGate = !enterFullscreenGateBtn;
-        if (googleSignInStatus) {
-          googleSignInStatus.textContent =
-            'Step 0 Required: Sign in to Google Account before entering Fullscreen (use a normal non-Incognito browser with third-party cookies enabled).';
-        }
+        clearStepErrors();
+        releaseCheckStream();
         setStartPending(false);
-        syncPreStartGate();
+        needsReset = false;
 
         isExamActive = false;
         showOnlyView(startGate);
-
-        let signoutPopupOpened = false;
-        try {
-          const popup = win?.open?.(
-            'https://accounts.google.com/Logout?continue=https://accounts.google.com/ServiceLogin?continue=https://docs.google.com/forms/',
-            'amet_google_signout',
-            'width=520,height=660'
-          );
-          signoutPopupOpened = Boolean(popup);
-        } catch {
-          signoutPopupOpened = false;
-        }
+        showStep(1);
 
         if (teacherResetSuccess) {
-          teacherResetSuccess.textContent = signoutPopupOpened
-            ? 'Browser cleared for re-exam. Sign out of the previous Google ID in the popup, then complete Step 0.'
-            : 'Browser cleared for re-exam. Sign out of the previous Google ID in your browser, then complete Step 0.';
+          teacherResetSuccess.textContent = 'Browser cleared. A re-exam or the next student can start now.';
           teacherResetSuccess.hidden = false;
         }
       });

@@ -1,6 +1,11 @@
-import { createExamEnvelope, normalizeGoogleFormUrl } from '../core/crypto-gate.js';
+import {
+  createExamEnvelope,
+  describeWeakUnlockKey,
+  normalizeGoogleFormUrl,
+} from '../core/crypto-gate.js';
 import { amplifyStealthWatermark } from '../core/watermark.js';
 import { parseRosterText, buildRosterDigest } from '../core/roster.js';
+import { createStepFlow } from './steps.js';
 
 const KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const MAX_DECODER_DIMENSION = 1600;
@@ -491,6 +496,11 @@ export function generateAccessKey(prefix = 'EXM') {
   return [cleanPrefix, ...chars.match(/.{4}/g)].join('-');
 }
 
+function describeRosterProblem(errors) {
+  const more = errors.length > 3 ? ` (+${errors.length - 3} more)` : '';
+  return `Class list problem — ${errors.slice(0, 3).join('; ')}${more}`;
+}
+
 /**
  * Encrypt exam configuration and resolve the relative student runner URL (?exam=<token>).
  * @param {string} setupPageUrl
@@ -518,8 +528,7 @@ export async function buildStudentExamUrl(setupPageUrl, config) {
   const normalizedFormUrl = normalizeGoogleFormUrl(config.formUrl);
   const { entries, errors } = parseRosterText(config.rosterText || '');
   if (errors.length > 0) {
-    const more = errors.length > 3 ? ` (+${errors.length - 3} more)` : '';
-    throw new Error(`Class list problem — ${errors.slice(0, 3).join('; ')}${more}`);
+    throw new Error(describeRosterProblem(errors));
   }
   const roster = await buildRosterDigest(entries);
   const { rosterText, ...envelopeConfig } = config;
@@ -610,15 +619,31 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
     appsScriptCodeEl.textContent = APPS_SCRIPT_TEMPLATE;
   }
 
+  // Bumped on every edit so a link built from older values is never shown.
+  let revision = 0;
+  const hideLink = () => {
+    revision += 1;
+    if (resultPanel) {
+      resultPanel.hidden = true;
+    }
+    if (studentLinkOutput) {
+      studentLinkOutput.value = '';
+    }
+    if (openLinkBtn) {
+      openLinkBtn.href = './';
+    }
+  };
   if (genExamKeyBtn && examPinInput) {
     genExamKeyBtn.addEventListener('click', () => {
       examPinInput.value = generateAccessKey('EXM');
+      hideLink();
     });
   }
 
   if (genUnlockKeyBtn && unlockPinInput) {
     genUnlockKeyBtn.addEventListener('click', () => {
       unlockPinInput.value = generateAccessKey('TCH');
+      hideLink();
     });
   }
 
@@ -657,12 +682,88 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
     refreshRosterStatus();
   }
 
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    if (errorBanner) {
-      errorBanner.hidden = true;
-      errorBanner.textContent = '';
+  const paperError = doc.getElementById('paper-error');
+  const summaryEl = doc.getElementById('setup-summary');
+  const generateBtn = doc.getElementById('generate-link-btn');
+  const stepFlow = createStepFlow(doc, {
+    panels: ['setup-step-paper', 'setup-step-rules', 'setup-step-link'],
+    indicatorId: 'setup-step-indicator',
+  });
+
+  const showError = (box, message) => {
+    if (box) {
+      box.textContent = message;
+      box.hidden = !message;
+      if (message) {
+        box.scrollIntoView?.({ block: 'nearest' });
+      }
     }
+  };
+
+  const allFields = [
+    titleInput,
+    formUrlInput,
+    rosterInput,
+    examPinInput,
+    unlockPinInput,
+    maxStrikesInput,
+    lockModeSelect,
+    devicePolicySelect,
+    webhookInput,
+  ];
+  // The values the page opened with, so a new exam starts from the same place.
+  const startValues = allFields.map((input) => input?.value ?? '');
+  for (const input of allFields) {
+    input?.addEventListener('input', hideLink);
+    input?.addEventListener('change', hideLink);
+  }
+  function findPaperProblem() {
+    if (!(titleInput?.value || '').trim()) {
+      return 'Exam title is required';
+    }
+    try {
+      normalizeGoogleFormUrl(formUrlInput?.value || '');
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+    const { errors } = parseRosterText(rosterInput?.value || '');
+    return errors.length > 0 ? describeRosterProblem(errors) : '';
+  }
+
+  function findKeyProblem() {
+    if (!(examPinInput?.value || '').trim()) {
+      return 'Enter an Exam Access Key or press Generate Key.';
+    }
+    return describeWeakUnlockKey(unlockPinInput?.value || '') || '';
+  }
+
+  // Keys are not repeated here; they have their own fields above the summary.
+  function renderSummary() {
+    if (!summaryEl) {
+      return;
+    }
+    const students = parseRosterText(rosterInput?.value || '').entries.length;
+    summaryEl.textContent = [
+      `Paper: ${(titleInput?.value || '').trim()}`,
+      students > 0 ? `Class list: ${students} students` : 'Class list: off, any name can start',
+      `${lockModeSelect?.value === 'warn-only' ? 'Strike limit' : 'Lockout after'}: ${maxStrikesInput?.value || '3'} strikes`,
+      `Mode: ${lockModeSelect?.value === 'warn-only' ? 'Warn only' : 'Hard lock'}`,
+      `Devices: ${devicePolicySelect?.value === 'phones-only' ? 'Phones only' : 'Phones and laptops'}`,
+      (webhookInput?.value || '').trim() ? 'Live logging: on' : 'Live logging: off',
+    ].join('\n');
+  }
+
+  let isCreating = false;
+  async function createLink() {
+    if (isCreating) {
+      return;
+    }
+    isCreating = true;
+    if (generateBtn) {
+      generateBtn.disabled = true;
+    }
+    hideLink();
+    const startedAt = revision;
 
     try {
       const maxStrikesRaw = Number.parseInt(maxStrikesInput?.value || '3', 10);
@@ -678,6 +779,9 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
         devicePolicy: devicePolicySelect?.value || 'all-devices',
         rosterText: rosterInput?.value || '',
       });
+      if (startedAt !== revision) {
+        return;
+      }
       if (rosterSummary) {
         rosterSummary.textContent =
           rosterCount > 0
@@ -697,17 +801,85 @@ export function initSetupPage(doc = typeof document !== 'undefined' ? document :
       }
       if (resultPanel) {
         resultPanel.hidden = false;
+        // The panel opens under the sticky button on phones.
+        resultPanel.scrollIntoView?.({ block: 'start' });
       }
     } catch (err) {
-      if (resultPanel) {
-        resultPanel.hidden = true;
-      }
-      if (errorBanner) {
-        errorBanner.textContent = err instanceof Error ? err.message : String(err);
-        errorBanner.hidden = false;
+      showError(errorBanner, err instanceof Error ? err.message : String(err));
+    } finally {
+      isCreating = false;
+      if (generateBtn) {
+        generateBtn.disabled = false;
+        if (stepFlow.current() === 3) {
+          generateBtn.focus?.({ preventScroll: true });
+        }
       }
     }
+  }
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    for (const box of [paperError, errorBanner]) {
+      showError(box, '');
+    }
+    const step = stepFlow.current();
+    if (step === 1) {
+      const problem = findPaperProblem();
+      if (problem) {
+        showError(paperError, problem);
+        return;
+      }
+      stepFlow.go(2);
+    } else if (step === 2) {
+      renderSummary();
+      stepFlow.go(3);
+    } else {
+      renderSummary();
+      const problem = findKeyProblem();
+      if (problem) {
+        hideLink();
+        showError(errorBanner, problem);
+        return;
+      }
+      await createLink();
+    }
   });
+
+  doc.getElementById('new-exam-btn')?.addEventListener('click', () => {
+    const ask = globalThis.confirm;
+    if (typeof ask === 'function' && !ask('Clear every field and start a new exam? The current link stays valid for anyone who already has it.')) {
+      return;
+    }
+    allFields.forEach((input, i) => {
+      if (input) {
+        input.value = startValues[i];
+      }
+    });
+    hideLink();
+    for (const box of [paperError, errorBanner]) {
+      showError(box, '');
+    }
+    refreshRosterStatus();
+    stepFlow.go(1);
+  });
+
+  doc.getElementById('setup-rules-back-btn')?.addEventListener('click', () => stepFlow.go(1));
+  doc.getElementById('setup-link-back-btn')?.addEventListener('click', () => stepFlow.go(2));
+
+  const tabs = [
+    [doc.getElementById('tab-create-btn'), doc.getElementById('create-panel')],
+    [doc.getElementById('tab-tools-btn'), doc.getElementById('decoder-panel')],
+  ];
+  for (const [button] of tabs) {
+    button?.addEventListener('click', () => {
+      for (const [otherButton, panel] of tabs) {
+        otherButton?.setAttribute('aria-selected', String(otherButton === button));
+        if (panel) {
+          panel.hidden = otherButton !== button;
+        }
+      }
+    });
+  }
 
   // Forensic Stealth Watermark Decoder
   let sourceImageData = null;

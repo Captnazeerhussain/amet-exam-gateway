@@ -88,7 +88,7 @@ test('initStudentPage auto-identifies mobile device and adjusts aspect mode + to
   assert.equal(mobile.classes.has('is-mobile-device'), true);
   assert.equal(mobile.classes.has('is-mobile-portrait'), true);
   assert.equal(mobile.classes.has('is-mobile-landscape'), false);
-  assert.equal(mobile.cssVars.get('--exam-topbar-height'), '38px');
+  assert.equal(mobile.cssVars.get('--exam-topbar-height'), '52px');
 
   // Rotate to landscape mobile
   mobile.win.innerWidth = 844;
@@ -98,7 +98,7 @@ test('initStudentPage auto-identifies mobile device and adjusts aspect mode + to
   assert.equal(mobile.attrs.get('data-aspect-mode'), 'mobile-landscape');
   assert.equal(mobile.classes.has('is-mobile-landscape'), true);
   assert.equal(mobile.classes.has('is-mobile-portrait'), false);
-  assert.equal(mobile.cssVars.get('--exam-topbar-height'), '34px');
+  assert.equal(mobile.cssVars.get('--exam-topbar-height'), '48px');
 
   // Desktop stays desktop when wide
   const desktop = createLayoutDom({
@@ -122,4 +122,40 @@ test('styles/proctor.css defines mobile aspect-ratio and max-form-real-estate ru
   assert.ok(css.includes('.is-mobile-device'));
   assert.ok(css.includes('.is-mobile-device.is-mobile-landscape'));
   assert.ok(css.includes('env(safe-area-inset-bottom, 0px)'));
+});
+
+test('step actions stay reachable on phones', () => {
+  const css = fs.readFileSync(new URL('../styles/proctor.css', import.meta.url), 'utf8');
+  const actions = css.match(/\n\.step-actions \{([^}]*)\}/)?.[1] || '';
+  assert.match(actions, /position: sticky/);
+  assert.match(actions, /env\(safe-area-inset-bottom, 0px\)/);
+  assert.match(css, /\.field-group select \{[^}]*font-size: 16px/);
+  assert.match(css, /\n\.btn \{[^}]*min-height: 48px/);
+  assert.match(css, /\.is-mobile-device \.exam-topbar \.btn[^{]*\{[^}]*min-height: 48px/);
+});
+
+test('phone exam bar lets the fullscreen button wrap so View Score stays on screen', () => {
+  const css = fs.readFileSync(new URL('../styles/proctor.css', import.meta.url), 'utf8');
+  assert.match(css, /\.is-mobile-device \.exam-topbar #reenter-fullscreen-btn \{[^}]*white-space: normal/);
+  assert.match(css, /\.is-mobile-device \.topbar-left \{[^}]*display: none/);
+});
+
+test('help and invigilator summaries are 48px touch targets', () => {
+  const css = fs.readFileSync(new URL('../styles/proctor.css', import.meta.url), 'utf8');
+  assert.match(css, /\.setup-guide summary \{\s*min-height: 48px/);
+});
+
+test('help summary text meets WCAG AA contrast on its panel', () => {
+  const css = fs.readFileSync(new URL('../styles/proctor.css', import.meta.url), 'utf8');
+  const hex = (name) => css.match(new RegExp(`--${name}: (#[0-9a-fA-F]{6});`))[1];
+  const luminance = (value) => {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(value.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const colour = css.match(/\.setup-guide summary \{[^}]*?\scolor: var\(--([a-z-]+)\)/)[1];
+  const ratio = (luminance(hex('surface-subtle')) + 0.05) / (luminance(hex(colour)) + 0.05);
+  assert.ok(ratio >= 4.5, `${colour} on surface-subtle is ${ratio.toFixed(2)}:1`);
 });

@@ -1,3 +1,4 @@
+import { beginExam } from './helpers/begin-exam.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -179,7 +180,7 @@ async function startViewScoreUi() {
 
   const ids = [
     'proctor-app', 'missing-exam-view', 'blocked-view', 'blocked-reasons', 'start-gate', 'policy-summary',
-    'start-error', 'start-form', 'enter-fullscreen-gate-btn', 'fullscreen-gate-status', 'start-exam-btn',
+    'start-error', 'start-form', 'start-exam-btn',
     'student-name', 'roll-id', 'exam-pin', 'confirm-environment-checkbox', 'resume-field-group', 'resume-pin',
     'exam-title-display', 'exam-stage', 'exam-iframe', 'hud-video', 'strike-pill', 'lockout-overlay',
     'lockout-message', 'unlock-error', 'unlock-form', 'unlock-submit-btn', 'unlock-pin-input',
@@ -247,11 +248,10 @@ async function startViewScoreUi() {
 
   initStudentPage(doc, win);
 
-  await elements.get('enter-fullscreen-gate-btn').listeners.get('click')();
   elements.get('student-name').value = 'Asha Menon';
   elements.get('roll-id').value = 'CS-42';
   elements.get('exam-pin').value = 'EXM-SCR-2026';
-  await elements.get('start-form').listeners.get('submit')({ preventDefault() {} });
+  await beginExam(elements);
 
   assert.equal(elements.get('exam-stage').hidden, false);
   assert.match(elements.get('exam-iframe').src, /\/viewform/);
