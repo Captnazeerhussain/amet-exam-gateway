@@ -197,9 +197,11 @@ test('pressing the top-bar button opens Google, shows the pause, and "I am back"
   assert.match(page.el('signin-grace-text').textContent, /Google sign-in pause: \d+s left/);
   assert.match(page.el('signin-grace-text').textContent, /not counted as malpractice|Nothing is counted/);
   assert.equal(page.popups.at(-1), GOOGLE_SIGNIN_URL);
+  assert.equal(page.popupHandles.at(-1).closed, false);
 
   await page.click('signin-grace-back-btn');
   assert.equal(page.el('signin-grace-banner').hidden, true);
+  assert.equal(page.popupHandles.at(-1).closed, true);
 });
 
 test('index.html keeps a single, hidden-by-default sign-in pause surface', () => {
@@ -305,4 +307,44 @@ test('completeAuthFlow validates state nonce and resumes strike monitoring immed
   assert.equal(done.completed, true);
   assert.equal(done.isAuthenticating, false);
   assert.equal((await controller.evaluateTick(awaySnap(), 4_000)).counted, true);
+});
+
+test('reduced-size sign-in window and post-auth fullscreen restore are exempt from strikes', async () => {
+  const { controller } = await startExam();
+  await controller.beginAuthFlow({
+    url: GOOGLE_SIGNIN_URL,
+    mode: 'popup',
+    state: 'resize-state',
+    nowMs: 1_000,
+  });
+
+  // Reduced-size / split window during sign-in is exempt
+  const reducedSizeSnap = {
+    ...cleanSnap(),
+    isFullscreen: true,
+    innerWidth: 960,
+    innerHeight: 1080,
+  };
+  const duringAuth = await controller.evaluateTick(reducedSizeSnap, 2_000);
+  assert.equal(duringAuth.counted, false);
+  assert.equal(duringAuth.strikes, 0);
+
+  // Returning from sign-in grants a 5s window-restore grace for reduced-size / non-fullscreen
+  controller.completeAuthFlow({ state: 'resize-state', nowMs: 3_000 });
+  const restoringReduced = await controller.evaluateTick(reducedSizeSnap, 4_000);
+  assert.equal(restoringReduced.counted, false);
+  assert.equal(restoringReduced.gracePeriod, true);
+  assert.equal(restoringReduced.strikes, 0);
+
+  const restoringFullscreen = await controller.evaluateTick(
+    { ...cleanSnap(), isFullscreen: false },
+    5_000
+  );
+  assert.equal(restoringFullscreen.counted, false);
+  assert.equal(restoringFullscreen.gracePeriod, true);
+
+  // Once the 5s window-restore grace expires, reduced-size split view is enforced again
+  const afterRestoreGrace = await controller.evaluateTick(reducedSizeSnap, 8_500);
+  assert.equal(afterRestoreGrace.counted, true);
+  assert.equal(afterRestoreGrace.strikes, 1);
 });

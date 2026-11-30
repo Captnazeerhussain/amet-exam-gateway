@@ -46,6 +46,12 @@ const POST_UNLOCK_MEDIA_GRACE_MS = 5000;
 // logged to the webhook as one GOOGLE_SIGNIN row, and never counted or alerted as malpractice.
 const SIGN_IN_GRACE_MS = 90_000;
 const SIGN_IN_GRACE_MAX_ATTEMPTS = 2;
+const POST_AUTH_WINDOW_GRACE_MS = 5000;
+const AUTH_WINDOW_RESTORE_VIOLATIONS = new Set([
+  'FULLSCREEN_EXITED',
+  'SIDE_PANEL_OR_SPLIT_VIEW',
+  'MOBILE_SPLIT_SCREEN',
+]);
 const AUDIO_FFT_SIZE = 2048;
 const AUDIO_COLLECT_INTERVAL_MS = 200;
 
@@ -279,6 +285,7 @@ export function createExamSessionController(deps) {
   let consecutiveBlackFrames = 0;
   let consecutiveSpeechSpikes = 0;
   let unlockGraceUntil = null;
+  let postAuthWindowGraceUntil = null;
   let mediaGraceUntil = null;
   let fullscreenLostAtMs = null;
   let blurStartedAtMs = null;
@@ -301,6 +308,7 @@ export function createExamSessionController(deps) {
   function signInGraceStatus(nowMs = Date.now()) {
     const currentMs = Number.isFinite(nowMs) ? nowMs : Date.now();
     if (signInGraceUntilMs !== null && currentMs >= signInGraceUntilMs) {
+      postAuthWindowGraceUntil = signInGraceUntilMs + POST_AUTH_WINDOW_GRACE_MS;
       signInGraceUntilMs = null;
       isAuthenticating = false;
     }
@@ -351,10 +359,14 @@ export function createExamSessionController(deps) {
    * @returns {{ active: boolean, isAuthenticating: boolean, remainingSec: number, attemptsUsed: number, attemptsLeft: number }}
    */
   function endSignInGrace(nowMs = Date.now()) {
+    const currentMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+    if (signInGraceUntilMs !== null || isAuthenticating) {
+      postAuthWindowGraceUntil = currentMs + POST_AUTH_WINDOW_GRACE_MS;
+    }
     signInGraceUntilMs = null;
     isAuthenticating = false;
     authRedirectState = null;
-    return signInGraceStatus(nowMs);
+    return signInGraceStatus(currentMs);
   }
 
   /**
@@ -716,6 +728,7 @@ export function createExamSessionController(deps) {
     consecutiveBlackFrames = 0;
     consecutiveSpeechSpikes = 0;
     unlockGraceUntil = null;
+    postAuthWindowGraceUntil = null;
     mediaGraceUntil = null;
     fullscreenLostAtMs = null;
     blurStartedAtMs = null;
@@ -880,6 +893,29 @@ export function createExamSessionController(deps) {
           violation: effectiveViolation,
           counted: false,
           freezeForm: true,
+          fullscreenWarning: false,
+          fullscreenRemainingSec: 0,
+          alertMessage: null,
+          gracePeriod: true,
+          ...strikeEngine.getState(),
+        };
+      }
+    }
+
+    if (postAuthWindowGraceUntil !== null) {
+      if (
+        integrity.ok ||
+        currentMs >= postAuthWindowGraceUntil ||
+        !AUTH_WINDOW_RESTORE_VIOLATIONS.has(effectiveViolation)
+      ) {
+        postAuthWindowGraceUntil = null;
+      } else {
+        fullscreenLostAtMs = null;
+        return {
+          ok: false,
+          violation: effectiveViolation,
+          counted: false,
+          freezeForm: false,
           fullscreenWarning: false,
           fullscreenRemainingSec: 0,
           alertMessage: null,
@@ -1182,6 +1218,7 @@ export function createExamSessionController(deps) {
     fullscreenLostAtMs = null;
     blurStartedAtMs = null;
     unlockGraceUntil = null;
+    postAuthWindowGraceUntil = null;
     mediaGraceUntil = null;
 
     const state = strikeEngine.getState();
@@ -1324,6 +1361,7 @@ export function createExamSessionController(deps) {
     consecutiveBlackFrames = 0;
     consecutiveSpeechSpikes = 0;
     unlockGraceUntil = null;
+    postAuthWindowGraceUntil = null;
     mediaGraceUntil = null;
     fullscreenLostAtMs = null;
     blurStartedAtMs = null;
@@ -1863,6 +1901,18 @@ export function initStudentPage(
   const GOOGLE_SIGNIN_URL =
     'https://accounts.google.com/ServiceLogin?continue=https://docs.google.com/';
   let signInGraceTimerId = null;
+  let signInWindow = null;
+
+  const closeSignInWindow = () => {
+    try {
+      if (signInWindow && !signInWindow.closed && typeof signInWindow.close === 'function') {
+        signInWindow.close();
+      }
+    } catch {
+      // Ignore cross-origin or blocked window.close() errors.
+    }
+    signInWindow = null;
+  };
 
   const clearSignInGraceTimer = () => {
     if (signInGraceTimerId === null) {
@@ -1880,6 +1930,7 @@ export function initStudentPage(
     const grace = controller.getSignInGrace();
     if (!grace.active) {
       clearSignInGraceTimer();
+      closeSignInWindow();
       if (signInGraceBanner) {
         signInGraceBanner.hidden = true;
       }
@@ -1896,11 +1947,20 @@ export function initStudentPage(
     signInGraceTimerId = scheduleInterval(() => {
       if (!isExamActive) {
         clearSignInGraceTimer();
+        closeSignInWindow();
+        return;
+      }
+      if (signInWindow && signInWindow.closed === true) {
+        signInWindow = null;
+        controller.completeAuthFlow();
+        renderSignInGrace();
+        requestFullscreenSafe();
         return;
       }
       renderSignInGrace();
     }, 1000);
     examCleanups.push(clearSignInGraceTimer);
+    examCleanups.push(closeSignInWindow);
   };
 
   signInExamBtn?.addEventListener?.('click', async () => {
@@ -1927,17 +1987,22 @@ export function initStudentPage(
       }
       return;
     }
+    closeSignInWindow();
     try {
-      win?.open?.(GOOGLE_SIGNIN_URL, '_blank', 'noopener');
+      signInWindow =
+        win?.open?.(GOOGLE_SIGNIN_URL, 'google_signin', 'width=520,height=640') || null;
     } catch {
       // A blocked pop-up still leaves the pause running, so the detour is never punished.
+      signInWindow = null;
     }
     startSignInGraceTicker();
   });
 
   signInGraceBackBtn?.addEventListener?.('click', () => {
+    closeSignInWindow();
     controller.completeAuthFlow();
     renderSignInGrace();
+    requestFullscreenSafe();
   });  fsWarningReenterBtn?.addEventListener?.('click', () => requestFullscreenSafe());
 
   function formatLocalClock() {
@@ -2780,7 +2845,12 @@ export function initStudentPage(
       }
       void runRuntimeCheck();
     });
-    listenDuringExam(doc, 'fullscreenchange', () => void runRuntimeCheck());
+    listenDuringExam(doc, 'fullscreenchange', () => {
+      if (controller.getAuthState().isAuthenticating) {
+        return;
+      }
+      void runRuntimeCheck();
+    });
     listenDuringExam(win, 'blur', () => {
       if (controller.getAuthState().isAuthenticating) {
         if (blurCheckTimerId) {
@@ -2807,7 +2877,12 @@ export function initStudentPage(
       }
       iframeBlurSinceMs = null;
     });
-    listenDuringExam(win, 'resize', () => void runRuntimeCheck());
+    listenDuringExam(win, 'resize', () => {
+      if (controller.getAuthState().isAuthenticating) {
+        return;
+      }
+      void runRuntimeCheck();
+    });
 
     // Deterrent: block context menu, clipboard copy/cut/paste, DevTools & PrintScreen/Ctrl+P
     for (const evtName of ['contextmenu', 'copy', 'cut', 'paste']) {

@@ -71,6 +71,7 @@ export async function openStudentPage({
   const elements = new Map();
   const log = [];
   const popups = [];
+  const popupHandles = [];
 
   const makeEl = (id, attrs = '') => {
     const listeners = new Map();
@@ -151,7 +152,14 @@ export async function openStudentPage({
     addEventListener() {},
     open: (target) => {
       popups.push(target);
-      return {};
+      const winHandle = {
+        closed: false,
+        close() {
+          this.closed = true;
+        },
+      };
+      popupHandles.push(winHandle);
+      return winHandle;
     },
     navigator: {
       userAgent,
@@ -192,6 +200,7 @@ export async function openStudentPage({
     win,
     log,
     popups,
+    popupHandles,
     store,
     cameraCalls: () => cameraCalls,
     fill(name = 'Riya Patel', roll = 'R-01', pin = KEYS.examPin) {
