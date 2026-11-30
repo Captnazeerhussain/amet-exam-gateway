@@ -348,3 +348,24 @@ test('reduced-size sign-in window and post-auth fullscreen restore are exempt fr
   assert.equal(afterRestoreGrace.counted, true);
   assert.equal(afterRestoreGrace.strikes, 1);
 });
+
+test('Finish Exam button opens confirmation modal, shows recorded end message, and stops proctoring', async () => {
+  const page = await openStudentPage();
+  await toRulesAndBegin(page);
+  assert.equal(page.el('exam-stage').hidden, false);
+  assert.equal(page.el('finish-exam-modal').hidden, true);
+
+  await page.click('finish-exam-btn');
+  assert.equal(page.el('finish-exam-modal').hidden, false);
+
+  await page.click('cancel-finish-exam-btn');
+  assert.equal(page.el('finish-exam-modal').hidden, true);
+  assert.equal(page.el('exam-stage').hidden, false);
+
+  await page.click('finish-exam-btn');
+  await page.click('confirm-finish-exam-btn');
+  assert.equal(page.el('finish-exam-modal').hidden, true);
+  assert.equal(page.el('exam-stage').hidden, true);
+  assert.equal(page.el('recorded-view').hidden, false);
+  assert.match(indexHtml(), /id="recorded-heading"[^>]*>Your response has been recorded/);
+});

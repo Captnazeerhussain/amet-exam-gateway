@@ -1523,6 +1523,10 @@ export function initStudentPage(
   const viewScoreTeacherPinInput = doc.getElementById('view-score-teacher-pin');
   const confirmViewScoreBtn = doc.getElementById('confirm-view-score-btn');
   const cancelViewScoreBtn = doc.getElementById('cancel-view-score-btn');
+  const finishExamBtn = doc.getElementById('finish-exam-btn');
+  const finishExamModal = doc.getElementById('finish-exam-modal');
+  const confirmFinishExamBtn = doc.getElementById('confirm-finish-exam-btn');
+  const cancelFinishExamBtn = doc.getElementById('cancel-finish-exam-btn');
   const submittedView = doc.getElementById('submitted-view');
   const recordedView = doc.getElementById('recorded-view');
   const recordedHeading = doc.getElementById('recorded-heading');
@@ -1854,8 +1858,18 @@ export function initStudentPage(
   function enterRecordedView() {
     controller.markSubmitted();
     stopAllProctoringAndDisposeForm();
+    if (finishExamModal) {
+      finishExamModal.hidden = true;
+    }
     if (viewScoreTeacherPinInput) {
       viewScoreTeacherPinInput.value = '';
+    }
+    try {
+      if (doc.fullscreenElement && typeof doc.exitFullscreen === 'function') {
+        doc.exitFullscreen().catch?.(() => {});
+      }
+    } catch {
+      // Ignore fullscreen exit errors.
     }
     showOnlyView(recordedView);
     recordedHeading?.focus?.();
@@ -1950,13 +1964,6 @@ export function initStudentPage(
         closeSignInWindow();
         return;
       }
-      if (signInWindow && signInWindow.closed === true) {
-        signInWindow = null;
-        controller.completeAuthFlow();
-        renderSignInGrace();
-        requestFullscreenSafe();
-        return;
-      }
       renderSignInGrace();
     }, 1000);
     examCleanups.push(clearSignInGraceTimer);
@@ -2004,6 +2011,26 @@ export function initStudentPage(
     renderSignInGrace();
     requestFullscreenSafe();
   });  fsWarningReenterBtn?.addEventListener?.('click', () => requestFullscreenSafe());
+
+  finishExamBtn?.addEventListener?.('click', () => {
+    if (!isExamActive || !finishExamModal) {
+      return;
+    }
+    finishExamModal.hidden = false;
+  });
+
+  cancelFinishExamBtn?.addEventListener?.('click', () => {
+    if (finishExamModal) {
+      finishExamModal.hidden = true;
+    }
+  });
+
+  confirmFinishExamBtn?.addEventListener?.('click', () => {
+    if (!isExamActive) {
+      return;
+    }
+    enterRecordedView();
+  });
 
   function formatLocalClock() {
     try {

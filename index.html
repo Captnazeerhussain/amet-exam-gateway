@@ -259,6 +259,9 @@
           <button type="button" id="view-score-btn" class="btn btn-topbar-score btn-sm">
             View Score
           </button>
+          <button type="button" id="finish-exam-btn" class="btn btn-secondary btn-sm">
+            Finish Exam
+          </button>
         </div>
       </header>
 
@@ -388,6 +391,26 @@
               Form Saved &amp; Submitted — View Score Only
             </button>
             <button type="button" id="cancel-view-score-btn" class="btn btn-secondary btn-block">
+              Cancel — Return to Exam
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div id="finish-exam-modal" class="lockout-overlay" role="dialog" aria-modal="true" hidden>
+        <div class="lockout-modal">
+          <div class="badge-pill">FINISH &amp; END EXAM</div>
+          <h2>Have You Submitted the Google Form?</h2>
+          <p class="subtitle">
+            Confirm that you have clicked <strong>Submit</strong> on the Google Form. Ending the
+            exam will stop proctoring, record your completion, and let you close this window
+            without malpractice.
+          </p>
+          <div class="form-actions">
+            <button type="button" id="confirm-finish-exam-btn" class="btn btn-primary btn-block">
+              Yes, I Submitted — End Exam
+            </button>
+            <button type="button" id="cancel-finish-exam-btn" class="btn btn-secondary btn-block">
               Cancel — Return to Exam
             </button>
           </div>
